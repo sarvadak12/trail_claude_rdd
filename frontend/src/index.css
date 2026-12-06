@@ -198,6 +198,27 @@
   }
 }
 
+/* Home page feature-card animations (components/roadwatch/animations) */
+@keyframes rw-feed-in {
+  from { opacity: 0; transform: translateY(-10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes rw-ripple {
+  from { transform: scale(0.6); opacity: 0.9; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+@keyframes rw-scan {
+  from { top: -4px; }
+  to { top: 100%; }
+}
+@keyframes rw-pop {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [style*="rw-ripple"], [style*="rw-feed-in"], [style*="rw-pop"], [style*="rw-scan"] { animation: none !important; }
+}
+
 @keyframes road-dash-scroll {
   from {
     background-position-x: 0;

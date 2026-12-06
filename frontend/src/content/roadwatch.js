@@ -56,26 +56,26 @@ export const COVERAGE_ITEMS = [
 export const FEATURE_CARDS = [
   {
     title: "Road Reports",
-    text: "See road problems reported by the community and keep track of what is happening on the roads.",
+    text: "Browse every inspection on record, each with its photograph, detected defects and condition score.",
     Icon: ClipboardList,
     to: "/reports",
-    cta: "View Reports",
+    cta: "Browse reports",
     Animation: ReportFlowAnimation,
   },
   {
     title: "Road Map",
-    text: "Explore reported road problems by location and see where attention is needed.",
+    text: "See every reported defect plotted by location and identify the stretches that need attention first.",
     Icon: MapPin,
     to: "/map",
-    cta: "Open Map",
+    cta: "Explore the map",
     Animation: RoadMapAnimation,
   },
   {
     title: "Road History",
-    text: "Look back at previous reports and detections to understand how road conditions change over time.",
+    text: "Follow each road's condition over time and spot deterioration before it becomes a hazard.",
     Icon: History,
     to: "/public/road-history",
-    cta: "View History",
+    cta: "Trace road history",
     Animation: RoadHistoryAnimation,
   },
 ];

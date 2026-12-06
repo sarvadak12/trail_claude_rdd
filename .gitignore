@@ -30,3 +30,9 @@ dist-ssr
 .env
 .vite
 base44/.app.jsonc
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

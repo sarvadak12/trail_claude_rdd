@@ -1,3 +1,17 @@
+# UI polish (interaction and motion)
+
+- Results page and saved reports: detections are linked to the photo. Pointing at (or tabbing to) a
+  defect in the list, in the score breakdown table, or on the photo highlights its box, dims the
+  others and shows its confidence. Boxes are coloured by severity (red high, orange medium, yellow low).
+- Per-road quality chart: shaded Good / Fair / Poor / Critical bands, points coloured by category,
+  hover shows the category.
+- Map: pointing at a location in the list draws a ring around its pin.
+- Pages fade in on navigation; Process, Snapshot, FAQ and the report grid reveal on scroll
+  (other sections already did). All motion follows the OS "reduce motion" setting.
+- Frontend now defaults to http://127.0.0.1:8000 for the backend.
+
+---
+
 # RoadWatch v3: Supabase replaced by a local SQLite backend
 
 - New `backend/db.py` (SQLite storage, accounts, 75 m road-patch grouping with haversine distance,

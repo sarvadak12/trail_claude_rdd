@@ -9,6 +9,7 @@ import SnapshotSection from "@/components/roadwatch/SnapshotSection";
 import ReportSection from "@/components/roadwatch/ReportSection";
 import FAQSection from "@/components/roadwatch/FAQSection";
 import Footer from "@/components/roadwatch/Footer";
+import Reveal from "@/components/roadwatch/Reveal";
 
 export default function Home() {
   return (
@@ -17,12 +18,12 @@ export default function Home() {
       <Hero />
       <CoverageSection />
       <DamageTypesSection />
-      <ProcessSection />
+      <Reveal><ProcessSection /></Reveal>
       <AnalysisSection />
       <CommunitySection />
-      <SnapshotSection />
+      <Reveal><SnapshotSection /></Reveal>
       <ReportSection />
-      <FAQSection />
+      <Reveal><FAQSection /></Reveal>
       <Footer />
     </main>
   );

@@ -8,7 +8,7 @@ import React, { useMemo } from "react";
 import { motion } from "framer-motion";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  LineChart, Line,
+  LineChart, Line, ReferenceArea,
   BarChart, Bar, Cell, LabelList,
 } from "recharts";
 
@@ -91,29 +91,66 @@ function ReportsOverTimeChart({ timeSeries, height = 260 }) {
 }
 
 /* ── Quality-score line chart ─────────────────────────────────────────────── */
-function QualityScoreChart({ qualityTimeline, height = 240 }) {
+// Bands match backend/scoring.py CATEGORIES, so the chart shows when a road crossed into a worse band.
+const QUALITY_BANDS = [
+  { from: 80, to: 100, label: "Good",     color: "#22c55e" },
+  { from: 60, to: 80,  label: "Fair",     color: "#eab308" },
+  { from: 40, to: 60,  label: "Poor",     color: "#f97316" },
+  { from: 0,  to: 40,  label: "Critical", color: "#ef4444" },
+];
+const bandOf = (score) => QUALITY_BANDS.find((b) => score >= b.from) || QUALITY_BANDS[QUALITY_BANDS.length - 1];
+
+function ScoreDot({ cx, cy, payload, active }) {
+  if (cx == null || cy == null || payload?.score == null) return null;
+  const color = bandOf(payload.score).color;
+  return (
+    <circle
+      cx={cx}
+      cy={cy}
+      r={active ? 7 : 4}
+      fill={color}
+      stroke="#fff"
+      strokeWidth={active ? 3 : 2}
+      style={{ transition: "r 150ms ease" }}
+    />
+  );
+}
+
+function QualityScoreChart({ qualityTimeline, height = 260 }) {
   if (!qualityTimeline?.length) return null;
-  const scores = qualityTimeline.map((d) => d.score);
-  const min = Math.max(0,   Math.min(...scores) - 5);
-  const max = Math.min(100, Math.max(...scores) + 5);
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={qualityTimeline} margin={{ top: 4, right: 16, left: -16, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
+      <LineChart data={qualityTimeline} margin={{ top: 8, right: 56, left: -16, bottom: 0 }}>
+        {QUALITY_BANDS.map((band) => (
+          <ReferenceArea
+            key={band.label}
+            y1={band.from}
+            y2={band.to}
+            fill={band.color}
+            fillOpacity={0.07}
+            stroke="none"
+            ifOverflow="extendDomain"
+            label={{ value: band.label, position: "right", fill: band.color, fontSize: 11, fontWeight: 600 }}
+          />
+        ))}
+        <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} vertical={false} />
         <XAxis dataKey="label" tick={AXIS_TICK} tickLine={false} axisLine={false} />
-        <YAxis domain={[min, max]} tick={AXIS_TICK} tickLine={false} axisLine={false} />
+        <YAxis domain={[0, 100]} ticks={[0, 40, 60, 80, 100]} tick={AXIS_TICK} tickLine={false} axisLine={false} />
         <Tooltip
           contentStyle={TT_STYLE}
           labelStyle={TT_LABEL}
           itemStyle={TT_ITEM}
-          formatter={(v) => [`${v.toFixed(1)} / 100`, "Quality Score"]}
+          cursor={{ stroke: LINE_COLOR, strokeDasharray: "4 4", strokeOpacity: 0.5 }}
+          formatter={(v) => [`${Number(v).toFixed(1)} / 100 · ${bandOf(Number(v)).label}`, "Quality score"]}
         />
         <Line
           type="monotone"
           dataKey="score"
           stroke={LINE_COLOR}
           strokeWidth={2}
-          dot={{ r: 3, fill: LINE_COLOR }}
+          dot={(props) => <ScoreDot key={`d-${props.index}`} {...props} />}
+          activeDot={(props) => <ScoreDot key={`a-${props.index}`} {...props} active />}
+          animationDuration={900}
         />
       </LineChart>
     </ResponsiveContainer>

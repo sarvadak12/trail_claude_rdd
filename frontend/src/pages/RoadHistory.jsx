@@ -5,6 +5,7 @@ import Header from "@/components/roadwatch/Header";
 import Footer from "@/components/roadwatch/Footer";
 import PageHero from "@/components/roadwatch/PageHero";
 import ReportCard from "@/components/roadwatch/ReportCard";
+import Reveal from "@/components/roadwatch/Reveal";
 import StateBlock from "@/components/roadwatch/StateBlock";
 import GlassSelect from "@/components/roadwatch/GlassSelect";
 import { HistoryChartsSection } from "@/components/roadwatch/HistoryCharts";
@@ -223,11 +224,11 @@ export default function RoadHistory() {
 
             {status === "success" && records.length ? (
               <>
-                <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                <Reveal className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {records.slice(0, visible).map((record, index) => (
                     <ReportCard key={record.id || index} report={record} index={index % 12} />
                   ))}
-                </div>
+                </Reveal>
                 {visible < records.length && (
                   <div className="mt-10 flex justify-center">
                     <button

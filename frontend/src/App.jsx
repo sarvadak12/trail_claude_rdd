@@ -1,7 +1,8 @@
 import { Toaster } from "@/components/ui/toaster"
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClientInstance } from '@/lib/query-client'
-import { BrowserRouter as Router, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { MotionConfig, motion } from 'framer-motion';
 import PageNotFound from './lib/PageNotFound';
 import { AuthProvider, useAuth } from '@/lib/AuthContext';
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
@@ -27,6 +28,7 @@ import AccessibilityStatement from '@/pages/AccessibilityStatement';
 
 const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, navigateToLogin } = useAuth();
+  const location = useLocation();
 
   // Show loading spinner while checking app public settings or auth
   if (isLoadingPublicSettings || isLoadingAuth) {
@@ -48,9 +50,17 @@ const AuthenticatedApp = () => {
     }
   }
 
-  // Render the main app
+  // Render the main app. Each page fades in when the path changes (keyed by pathname,
+  // so filters / hashes inside a page don't re-trigger it).
   return (
-    <Routes>
+    <motion.div
+      key={location.pathname}
+      // Opacity only: a transform here would break the fixed header while it animates.
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.3, ease: "easeOut" }}
+    >
+    <Routes location={location}>
       <Route path="/" element={<Home />} />
       <Route path="/upload" element={<Upload />} />
       <Route path="/map" element={<RoadMap />} />
@@ -74,6 +84,7 @@ const AuthenticatedApp = () => {
       </Route>
       <Route path="*" element={<PageNotFound />} />
     </Routes>
+    </motion.div>
   );
 };
 
@@ -83,10 +94,13 @@ function App() {
   return (
     <AuthProvider>
       <QueryClientProvider client={queryClientInstance}>
-        <Router>
-          <ScrollToTop />
-          <AuthenticatedApp />
-        </Router>
+        {/* reducedMotion="user": all Framer Motion animations follow the OS "reduce motion" setting */}
+        <MotionConfig reducedMotion="user">
+          <Router>
+            <ScrollToTop />
+            <AuthenticatedApp />
+          </Router>
+        </MotionConfig>
         <Toaster />
       </QueryClientProvider>
     </AuthProvider>

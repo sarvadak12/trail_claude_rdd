@@ -75,6 +75,13 @@ function markerIcon(key) {
   }
   return iconCache[key];
 }
+// Softer ring shown on the pin while its row in the list is pointed at.
+const hoverIcon = divIcon({
+  className: "",
+  html: `<span class="rm-hover"></span>`,
+  iconSize: [48, 48],
+  iconAnchor: [24, 24],
+});
 const selectedIcon = divIcon({
   className: "",
   html: `<span class="rm-sel"><span></span><span></span></span>`,
@@ -515,6 +522,7 @@ export default function RoadMap() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [activeId, setActiveId] = useState(null);
+  const [hoveredId, setHoveredId] = useState(null);   // list row being pointed at -> ring on its pin
   const [map, setMap] = useState(null);
   const [newIds, setNewIds] = useState(() => new Set());
   const [updatedAt, setUpdatedAt] = useState(null);
@@ -586,6 +594,7 @@ export default function RoadMap() {
   );
 
   const active = mappable.find((l) => l.id === activeId) || null;
+  const hovered = hoveredId && hoveredId !== activeId ? mappable.find((l) => l.id === hoveredId) || null : null;
   const showMap = mappable.length > 0;
   const refreshing = status === "loading" && Boolean(data || lastGood.current.length);
   const initialLoad = status === "loading" && !locations.length;
@@ -646,6 +655,17 @@ export default function RoadMap() {
                       interactive={false}
                       keyboard={false}
                       zIndexOffset={-500}
+                    />
+                  ) : null}
+
+                  {hovered ? (
+                    <Marker
+                      key={`hov-${hovered.id}`}
+                      position={[hovered.lat, hovered.lng]}
+                      icon={hoverIcon}
+                      interactive={false}
+                      keyboard={false}
+                      zIndexOffset={-400}
                     />
                   ) : null}
 
@@ -756,6 +776,10 @@ export default function RoadMap() {
                         <button
                           type="button"
                           onClick={() => select(location)}
+                          onMouseEnter={() => hasCoords && setHoveredId(location.id)}
+                          onMouseLeave={() => setHoveredId(null)}
+                          onFocus={() => hasCoords && setHoveredId(location.id)}
+                          onBlur={() => setHoveredId(null)}
                           disabled={!hasCoords}
                           aria-pressed={isActive}
                           className={`group relative w-full overflow-hidden rounded-[18px] border py-3 pl-5 pr-4 text-left text-sm transition-all duration-200 disabled:cursor-default ${
@@ -850,6 +874,9 @@ export default function RoadMap() {
         @keyframes rmPinRing { 0% { transform: scale(.6); opacity: .55; } 100% { transform: scale(2.4); opacity: 0; } }
 
         /* selected location highlight */
+        .rm-hover { display: block; width: 48px; height: 48px; border-radius: 9999px; border: 3px solid hsl(151 32% 22% / .85); background: hsl(151 32% 22% / .12); animation: rmHoverIn .25s cubic-bezier(.22,1,.36,1) both; }
+        @keyframes rmHoverIn { from { transform: scale(.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { .rm-hover { animation: none; } }
         .rm-sel { position: relative; display: block; width: 72px; height: 72px; }
         .rm-sel span { position: absolute; inset: 14px; border-radius: 9999px; border: 2px solid hsl(151 32% 22%); animation: rmSel 1.6s ease-out infinite; }
         .rm-sel span:nth-child(2) { animation-delay: .8s; }

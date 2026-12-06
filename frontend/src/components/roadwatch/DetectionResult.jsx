@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { CalendarDays, Hash, ListChecks, MapPin, RefreshCw, Activity } from "lucide-react";
 import {
@@ -53,7 +54,7 @@ function SeverityRow({ severity_summary = {} }) {
   );
 }
 
-function ScoreBreakdown({ breakdown, score, version }) {
+function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiveChange = null }) {
   const rows = Array.isArray(breakdown?.detections) ? breakdown.detections : [];
   if (!rows.length) return null;
   const label = (v) => String(v ?? "").replace(/_/g, " ");
@@ -81,7 +82,12 @@ function ScoreBreakdown({ breakdown, score, version }) {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.index} className="border-t border-border/50">
+              <tr
+                key={r.index}
+                onMouseEnter={onActiveChange ? () => onActiveChange(r.index) : undefined}
+                onMouseLeave={onActiveChange ? () => onActiveChange(null) : undefined}
+                className={`border-t border-border/50 transition-colors duration-200 ${activeIndex === r.index ? "bg-accent" : ""}`}
+              >
                 <td className="py-1.5 pr-3 capitalize">{label(r.class_name)}</td>
                 <td className="py-1.5 pr-3 capitalize">{r.size} ({(r.affected_area_ratio * 100).toFixed(1)}%)</td>
                 <td className="py-1.5 pr-3 capitalize" style={{ color: SEV_COLORS[r.severity] }}>{r.severity}</td>
@@ -128,6 +134,7 @@ export default function DetectionResult({
   children = null,
 }) {
   const reduce = useReducedMotion();
+  const [activeIndex, setActiveIndex] = useState(null);   // defect in focus: links photo, list and breakdown
   const detections = result?.detections || [];
   const annotated  = result?.annotatedImageUrl || null;
   const image      = annotated || result?.imageUrl || previewUrl || null;
@@ -213,6 +220,8 @@ export default function DetectionResult({
           imageUrl={image}
           detections={detections}
           showBoxes={!annotated}
+          activeIndex={activeIndex}
+          onActiveChange={setActiveIndex}
           alt={fileName ? `Analyzed road image: ${fileName}` : "Analyzed road image"}
           naturalSize={
             result?.image_width && result?.image_height
@@ -284,6 +293,8 @@ export default function DetectionResult({
           {/* ── original detection list ── */}
           <DetectionList
             detections={detections}
+            activeIndex={activeIndex}
+            onActiveChange={setActiveIndex}
             heading={
               hasDetections && typeof result?.count === "number" && result.count !== detections.length
                 ? `Detected damage · ${formatNumber(result.count)} reported by the service`
@@ -315,6 +326,8 @@ export default function DetectionResult({
         breakdown={result?.scoreBreakdown ?? result?.raw?.score_breakdown}
         score={quality_score}
         version={result?.scoringVersion ?? result?.raw?.scoring_version}
+        activeIndex={activeIndex}
+        onActiveChange={setActiveIndex}
       />
 
       {/* ── NEW: charts section (only when detections exist) ── */}

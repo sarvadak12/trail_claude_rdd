@@ -15,7 +15,7 @@ import { normalizeDamageKey } from "@/lib/roadwatch";
 
 /* ─────────────────────────── Python backend helpers ────────────────────── */
 
-const RAW_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "").trim() || "http://localhost:8000";
+const RAW_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "").trim() || "http://127.0.0.1:8000";
 export const API_BASE_URL = RAW_BASE.replace(/\/+$/, "");
 export const API_CONFIGURED = Boolean(API_BASE_URL);
 

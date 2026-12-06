@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Activity, ArrowLeft, CalendarDays, Globe, Hash, Lock, Mail, MapPin, User } from "lucide-react";
 import PageShell from "@/components/roadwatch/PageShell";
@@ -24,6 +25,7 @@ function MetaRow({ icon: Icon, children }) {
 }
 
 export default function ReportDetail() {
+  const [activeIndex, setActiveIndex] = useState(null);
   const { id } = useParams();
   const { status, data, error, reload } = useApi(() => getRoadReport(id), [id]);
 
@@ -73,6 +75,8 @@ export default function ReportDetail() {
               showBoxes={!report.annotatedImageUrl}
               alt="Reported road damage"
               className="max-h-[560px]"
+              activeIndex={activeIndex}
+              onActiveChange={setActiveIndex}
             />
 
             <div className="space-y-4">
@@ -108,6 +112,8 @@ export default function ReportDetail() {
               <DetectionList
                 detections={report.detections}
                 heading="Detections in this record"
+                activeIndex={activeIndex}
+                onActiveChange={setActiveIndex}
                 emptyText="No detections were returned with this report."
               />
             </div>

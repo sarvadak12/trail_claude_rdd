@@ -63,3 +63,17 @@ def test_reference_examples():
     assert assess([det("pothole", 0.15, 0.8)])["quality_score"] == 68.0
     assert assess([det("pothole", 0.15, 0.8)] * 2)["quality_score"] == 45.6
     assert assess([det("pothole", 0.15, 0.8)])["quality_category"] == "Fair"
+
+
+def test_model_class_names_with_codes():
+    # best.pt reports classes as D00_/D10_/D20_/D40_/D44_ names
+    from scoring import canonical, type_weight
+    assert canonical("D40_pothole") == "pothole"
+    assert canonical("D00_longitudinal_crack") == "longitudinal_crack"
+    assert type_weight("D40_pothole") == 1.0
+    assert type_weight("D20_alligator_crack") == 0.8
+    assert type_weight("D44_other_corruption") == 0.3
+    coded = assess([det("D40_pothole", 0.15, 0.8)])
+    plain = assess([det("pothole", 0.15, 0.8)])
+    assert coded["quality_score"] == plain["quality_score"] == 68.0
+    assert coded["breakdown"][0]["damage_type"] == "pothole"

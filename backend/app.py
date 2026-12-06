@@ -120,7 +120,7 @@ async def predict(image: UploadFile = File(...)):
         top = detections[worst["index"]]
         summary = (
             f"Detected {len(detections)} road defect{'s' if len(detections)>1 else ''}. "
-            f"Most serious: {worst['size']} {top['class_name'].replace('_',' ')} "
+            f"Most serious: {worst['size']} {worst['damage_type'].replace('_',' ')} "
             f"({top['severity']} severity, {top['confidence']*100:.0f}% confidence). "
             f"Road quality score: {quality_score}/100 — {quality_category}."
         )

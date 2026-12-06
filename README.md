@@ -4,7 +4,7 @@ RoadWatch is a web app where a user uploads a road photo. A YOLOv8 model finds t
 
 ## Features
 
-- **Damage detection**: YOLOv8 fine-tuned on RDD2022. Detects potholes and longitudinal, transverse and alligator cracks.
+- **Damage detection**: YOLOv8 fine-tuned on RDD2022. Detects potholes, longitudinal, transverse and alligator cracks, and other surface damage.
 - **Quality assessment**: a deduct-value score inspired by PCI (ASTM D6433). Shows a per-defect breakdown, severity and maintenance recommendations.
 - **Location**: from the photo's EXIF GPS, the browser's GPS, or entered by hand.
 - **Historical analysis**: per-road timelines, deterioration trend (Improving / Stable / Deteriorating), damage-type breakdown, a map coloured by condition, and an admin dashboard.
@@ -29,7 +29,7 @@ React (Vite) frontend ──image──▶ FastAPI backend (YOLOv8 + scoring.py)
 | Item | Value |
 |---|---|
 | Architecture | YOLOv8 (Ultralytics 8.4), 640 × 640 input |
-| Dataset | RDD2022 (4 classes: D00 longitudinal, D10 transverse, D20 alligator, D40 pothole) |
+| Dataset | RDD2022 (5 classes: D00 longitudinal crack, D10 transverse crack, D20 alligator crack, D40 pothole, D44 other corruption) |
 | Training | 100 epochs on Kaggle, batch 8, pretrained weights; best epoch 78 |
 | Precision | 0.665 |
 | Recall | 0.578 |
@@ -56,12 +56,15 @@ deduct = 40 × type_weight × size_factor × confidence
 | Alligator crack | 0.8 |
 | Transverse crack | 0.5 |
 | Longitudinal crack | 0.4 |
+| Other corruption (D44) | 0.3 |
 
 | Size (box area / image area) | Size factor |
 |---|---|
 | Small (< 2 %) | 0.4 |
 | Medium (2–8 %) | 0.7 |
 | Large (≥ 8 %) | 1.0 |
+
+The model's class codes (such as `D40_pothole`) are mapped to these names first, by `canonical()`.
 
 **2. Diminishing returns.** Deducts are sorted from largest to smallest and multiplied by 1, 0.7, 0.49 and so on, in the spirit of PCI's corrected deduct value. One large pothole therefore outweighs twenty hairline cracks.
 

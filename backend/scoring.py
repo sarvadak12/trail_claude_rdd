@@ -34,14 +34,28 @@ from __future__ import annotations
 
 SCORING_VERSION = "RCI-v2.0"
 
+import re
+
 # How harmful each damage type is, relative to a pothole (1.0).
+# Keys are canonical names; model classes like "D40_pothole" are mapped by canonical().
 TYPE_WEIGHT = {
-    "pothole":            1.0,
-    "alligator_crack":    0.8,   # fatigue cracking: structural, spreads fast
-    "transverse_crack":   0.5,
-    "longitudinal_crack": 0.4,
+    "pothole":            1.0,   # D40
+    "alligator_crack":    0.8,   # D20 - fatigue cracking: structural, spreads fast
+    "transverse_crack":   0.5,   # D10
+    "longitudinal_crack": 0.4,   # D00
+    "other_corruption":   0.3,   # D44 - surface/marking wear, not structural
 }
 DEFAULT_TYPE_WEIGHT = 0.5      # any class not listed above
+
+
+def canonical(class_name: str) -> str:
+    """'D40_pothole' -> 'pothole', 'D00_Longitudinal_Crack' -> 'longitudinal_crack'."""
+    name = str(class_name or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return re.sub(r"^d\d+_", "", name)
+
+
+def type_weight(class_name: str) -> float:
+    return TYPE_WEIGHT.get(canonical(class_name), DEFAULT_TYPE_WEIGHT)
 
 # Size buckets by fraction of the image covered by the bounding box.
 SIZE_BUCKETS = [               # (upper bound of area ratio, label, factor)
@@ -73,7 +87,7 @@ def size_bucket(area_ratio: float) -> tuple[str, float]:
 def detection_severity(class_name: str, area_ratio: float) -> str:
     """low / medium / high from damage type x size (independent of confidence)."""
     _, factor = size_bucket(area_ratio)
-    index = TYPE_WEIGHT.get(class_name, DEFAULT_TYPE_WEIGHT) * factor
+    index = type_weight(class_name) * factor
     if index >= 0.6:
         return "high"
     if index >= 0.3:
@@ -83,7 +97,7 @@ def detection_severity(class_name: str, area_ratio: float) -> str:
 
 def detection_deduct(class_name: str, area_ratio: float, confidence: float) -> float:
     _, factor = size_bucket(area_ratio)
-    weight = TYPE_WEIGHT.get(class_name, DEFAULT_TYPE_WEIGHT)
+    weight = type_weight(class_name)
     conf = min(max(float(confidence or 0.0), 0.0), 1.0)
     return MAX_DEDUCT * weight * factor * conf
 
@@ -97,7 +111,7 @@ def score_to_category(score: float) -> tuple[str, str]:
 
 def recommendations(category: str, rows: list[dict]) -> list[str]:
     """Plain maintenance advice from the category and the defects found."""
-    types = {r["class_name"] for r in rows}
+    types = {r["damage_type"] for r in rows}
     high = [r for r in rows if r["severity"] == "high"]
     out = []
     if not rows:
@@ -116,6 +130,8 @@ def recommendations(category: str, rows: list[dict]) -> list[str]:
         out.append("Alligator cracking points to base/sub-grade failure: full-depth patching is usually needed.")
     if types & {"longitudinal_crack", "transverse_crack"}:
         out.append("Seal linear cracks to stop water getting in and widening them.")
+    if "other_corruption" in types:
+        out.append("Surface wear / faded markings: include in the next resurfacing or re-marking round.")
     if len(high) >= 2:
         out.append(f"{len(high)} high-severity defects in one image: inspect the surrounding stretch too.")
     return out
@@ -137,10 +153,11 @@ def assess(detections: list[dict]) -> dict:
         rows.append({
             "index": i,
             "class_name": name,
+            "damage_type": canonical(name),
             "confidence": round(conf, 4),
             "affected_area_ratio": round(area, 4),
             "size": size_label,
-            "type_weight": TYPE_WEIGHT.get(name, DEFAULT_TYPE_WEIGHT),
+            "type_weight": type_weight(name),
             "size_factor": size_factor,
             "severity": detection_severity(name, area),
             "deduct": detection_deduct(name, area, conf),

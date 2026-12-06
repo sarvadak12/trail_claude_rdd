@@ -7,39 +7,13 @@ import {
 } from "recharts";
 import DetectionImage from "@/components/roadwatch/DetectionImage";
 import DetectionList from "@/components/roadwatch/DetectionList";
+import ConditionMeter from "@/components/roadwatch/ConditionMeter";
 import { formatDateTime, formatNumber } from "@/lib/roadwatch";
 import { LOCATION_SOURCES, formatCoords } from "@/lib/geo";
 
 /* ── chart helpers (only rendered when detections exist) ──────────────── */
 const SEV_COLORS  = { high: "#ef4444", medium: "#f97316", low: "#eab308" };
 const TYPE_COLORS = ["#6366f1", "#22c55e", "#f59e0b", "#3b82f6", "#ec4899"];
-
-function QualityGauge({ score, category, color }) {
-  const pct = Math.max(0, Math.min(100, score ?? 0));
-  return (
-    <div className="flex items-center gap-4">
-      <div className="relative w-20 h-20 shrink-0">
-        <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
-          <circle cx="18" cy="18" r="15.9" fill="none" stroke="currentColor" strokeWidth="3" className="text-muted" />
-          <circle
-            cx="18" cy="18" r="15.9" fill="none"
-            stroke={color ?? "hsl(var(--primary))"} strokeWidth="3"
-            strokeDasharray={`${pct} 100`}
-            strokeLinecap="round"
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-lg font-bold leading-none" style={{ color: color ?? "hsl(var(--primary))" }}>{score}</span>
-          <span className="text-[10px] text-muted-foreground">/100</span>
-        </div>
-      </div>
-      <div>
-        <p className="text-xs text-muted-foreground">Road quality</p>
-        {category ? <p className="text-base font-semibold" style={{ color: color ?? "hsl(var(--primary))" }}>{category}</p> : null}
-      </div>
-    </div>
-  );
-}
 
 function SeverityRow({ severity_summary = {} }) {
   return (
@@ -143,7 +117,6 @@ export default function DetectionResult({
   // Everything below is exactly what the analysis service returned (see normalizeAnalysis).
   const quality_score = result?.qualityScore ?? result?.quality_score ?? null;
   const quality_category = result?.qualityCategory ?? result?.quality_category ?? null;
-  const quality_color = result?.qualityColor ?? result?.quality_color ?? null;
   const severity_summary = result?.severitySummary ?? result?.severity_summary ?? {};
   const damage_type_summary = result?.damageTypeSummary ?? result?.damage_type_summary ?? {};
   const recommendations = Array.isArray(result?.raw?.recommendations)
@@ -282,10 +255,11 @@ export default function DetectionResult({
             </div>
           </dl>
 
-          {/* ── NEW: quality score gauge + severity counts ── */}
+          {/* ── road condition meter + severity counts ── */}
           {hasQualityData ? (
             <div className="rounded-[16px] border border-border/60 px-4 py-4 space-y-3">
-              <QualityGauge score={quality_score} category={quality_category} color={quality_color} />
+              <p className="text-xs text-muted-foreground">Road condition</p>
+              <ConditionMeter score={quality_score} category={quality_category} />
               {hasDetections && <SeverityRow severity_summary={severity_summary} />}
             </div>
           ) : null}

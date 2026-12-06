@@ -1,0 +1,58 @@
+# RoadWatch v2 changes
+
+## Backend
+- New `backend/scoring.py`: Road Condition Index **RCI-v2.0**. The score now uses damage size
+  (box area), type weight and confidence, with PCI-style diminishing returns. Severity comes from
+  type x size, not from model confidence. Adds a per-detection `score_breakdown` and `recommendations`.
+- `app.py`: confidence threshold 0.10 -> 0.25 (set with `ROADWATCH_CONF`); NMS IoU 0.5; respects phone
+  photo rotation (EXIF); no longer shrinks the image before YOLO; "primary" defect = most severe.
+- New `backend/test_scoring.py` (pytest).
+
+## Frontend
+- Removed the duplicate scoring code from `services/api.js`; the backend is the single source of truth.
+- Category "Better" renamed to **"Fair"** (old rows still display correctly).
+- Results page: new "How this score was calculated" table; recommendations now appear.
+- Fixed the public report form: it passed `image` but the service read `imageFile`, so every
+  submission failed; manual reports were also saved at (0,0) with a fake score of 100 "Good".
+  Manual reports are now saved unrated, with no location unless one is given, and keep name/email/description.
+- Saves `scoring_version` and `affected_area_ratio` with each report.
+
+## Database: run `roadwatch_v2_migration.sql`
+- Road-area stats (report count, contributors, current/previous score, condition, trend) are kept
+  correct by a trigger; the count no longer increases on failed saves.
+- `quality_history` is now actually filled (it was never written before), and existing reports are backfilled.
+- Removed the policy that let any signed-in user edit any road area.
+
+---
+
+# RoadWatch – Upload / report / Road History changes
+
+No new dependencies, no new routes, no backend or auth changes, **no database migration required**
+(uses road_reports, damage_detections and the road-images bucket from supabase_setup.sql v2).
+
+## New files (frontend/src)
+- lib/geo.js – coordinate validation, browser geolocation wrapper, local JPEG EXIF GPS reader
+- lib/reportExport.js – report model + PDF (existing jspdf, lazy-loaded) + JSON download
+- components/roadwatch/LocationPanel.jsx – Add Current Location / Add Geotag / Skip Location
+- components/roadwatch/SaveReportPanel.jsx – save / saving / saved / failed+retry / sign-in states
+- components/roadwatch/DownloadReportButton.jsx – shared PDF/JSON button
+
+## Changed files
+- pages/Upload.jsx – new flow (same analyzeRoadImage call), scan animation, report, location, download, save
+- components/roadwatch/DetectionResult.jsx – now the report summary (ID, time, status, location, recommendations slot)
+- services/api.js – + saveAnalysisReport(); normalizeAnalysis keeps the service's own score/summary and
+  converts boxes; normalizeReport reads description/confidence/location correctly; history filters fixed
+- components/roadwatch/ReportCard.jsx – report ID, types, detection count, geotag status, View/Download
+- pages/ReportDetail.jsx – Download buttons, quality, location source, visibility
+- pages/RoadMap.jsx – "View report" link in the marker popup
+
+## How saving works
+1. Analysis succeeds -> a report UUID is created in the browser (used as road_reports.id).
+2. "Save report" (signed-in users): image -> road-images/reports/<uuid>.<ext>, one road_reports row,
+   one damage_detections insert, then the row is read back. Only then does the UI say "saved".
+3. Retry/double click is safe: same id, same image path; an existing row counts as saved; if detections
+   fail the report row is removed so nothing is half-saved.
+4. Reports are private (is_public=false) unless "Share publicly" is ticked. Coordinates are stored only if
+   confirmed; otherwise latitude/longitude are NULL.
+Road History, Reports, Map, Admin, Home stats and deterioration charts already read road_reports, so saved
+reports appear there without further changes.

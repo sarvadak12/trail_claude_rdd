@@ -1,0 +1,65 @@
+"""Unit tests for the RCI-v2 scoring. Run:  cd backend && python -m pytest -q"""
+
+from scoring import assess, detection_severity, size_bucket
+
+
+def det(name, area, conf=1.0):
+    return {"class_name": name, "affected_area_ratio": area, "confidence": conf}
+
+
+def test_clean_road_is_100():
+    r = assess([])
+    assert r["quality_score"] == 100.0
+    assert r["quality_category"] == "Good"
+
+
+def test_size_buckets():
+    assert size_bucket(0.01)[0] == "small"
+    assert size_bucket(0.05)[0] == "medium"
+    assert size_bucket(0.30)[0] == "large"
+
+
+def test_severity_ignores_confidence_and_uses_size():
+    assert detection_severity("pothole", 0.20) == "high"
+    assert detection_severity("pothole", 0.01) == "medium"
+    assert detection_severity("longitudinal_crack", 0.01) == "low"
+    # same defect, different confidence -> same severity
+    a = assess([det("alligator_crack", 0.10, 0.3)])["severities"][0]
+    b = assess([det("alligator_crack", 0.10, 0.9)])["severities"][0]
+    assert a == b == "high"
+
+
+def test_big_pothole_worse_than_small_crack():
+    big = assess([det("pothole", 0.15, 0.8)])["quality_score"]
+    small = assess([det("longitudinal_crack", 0.01, 0.8)])["quality_score"]
+    assert big < small
+
+
+def test_area_matters():
+    small = assess([det("pothole", 0.01)])["quality_score"]
+    large = assess([det("pothole", 0.20)])["quality_score"]
+    assert large < small
+
+
+def test_diminishing_returns_many_tiny_cracks():
+    # 20 tiny low-confidence cracks must not be worse than one big certain pothole
+    tiny = assess([det("longitudinal_crack", 0.005, 0.3)] * 20)["quality_score"]
+    pothole = assess([det("pothole", 0.20, 0.9)])["quality_score"]
+    assert tiny > pothole
+
+
+def test_score_bounds_and_monotonic():
+    prev = 100.0
+    dets = []
+    for _ in range(15):
+        dets.append(det("pothole", 0.2, 1.0))
+        s = assess(dets)["quality_score"]
+        assert 0.0 <= s <= prev
+        prev = s
+
+
+def test_reference_examples():
+    # Documented in README so examiners can check the arithmetic by hand.
+    assert assess([det("pothole", 0.15, 0.8)])["quality_score"] == 68.0
+    assert assess([det("pothole", 0.15, 0.8)] * 2)["quality_score"] == 45.6
+    assert assess([det("pothole", 0.15, 0.8)])["quality_category"] == "Fair"

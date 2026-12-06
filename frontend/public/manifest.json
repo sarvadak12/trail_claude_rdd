@@ -1,0 +1,6 @@
+{
+  "name": "RoadWatch",
+  "short_name": "RoadWatch",
+  "display": "standalone",
+  "start_url": "/"
+}

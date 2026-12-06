@@ -22,9 +22,12 @@ export default function Hero() {
     <section id="top" className="relative min-h-[100svh] overflow-hidden bg-primary text-hero-foreground">
       <img
         src={MEDIA.hero}
+        srcSet={`${MEDIA.heroSmall} 1280w, ${MEDIA.hero} 2560w`}
+        sizes="100vw"
         alt=""
         aria-hidden="true"
-        className="absolute inset-0 h-full w-full object-cover"
+        fetchpriority="high"
+        className="absolute inset-0 h-full w-full object-cover object-[50%_60%]"
       />
       <div className="hero-readability-gradient absolute inset-0" aria-hidden="true" />
 

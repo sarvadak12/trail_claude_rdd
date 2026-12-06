@@ -155,8 +155,20 @@
     @apply border border-primary-foreground/20 bg-foreground/50 text-primary-foreground backdrop-blur-md;
   }
 
+  /* The hero photo has a bright sky, so the white headline needs a dark wash behind it:
+     green-tinted on the left where the text is, fading out toward the road on the right,
+     plus a light top shade for the navigation bar. */
   .hero-readability-gradient {
-    background: linear-gradient(90deg, rgba(18, 63, 92, 0.58) 0%, rgba(181, 91, 39, 0.26) 34%, rgba(181, 91, 39, 0) 66%);
+    background:
+      linear-gradient(180deg, rgba(10, 28, 22, 0.45) 0%, rgba(10, 28, 22, 0) 22%),
+      linear-gradient(90deg, rgba(16, 42, 32, 0.78) 0%, rgba(16, 42, 32, 0.55) 38%, rgba(16, 42, 32, 0.12) 68%, rgba(16, 42, 32, 0) 100%);
+  }
+
+  /* On phones the headline spans the full width, so darken evenly instead of left-to-right. */
+  @media (max-width: 767px) {
+    .hero-readability-gradient {
+      background: linear-gradient(180deg, rgba(16, 42, 32, 0.72) 0%, rgba(16, 42, 32, 0.5) 50%, rgba(16, 42, 32, 0.62) 100%);
+    }
   }
 
   .road-asphalt {

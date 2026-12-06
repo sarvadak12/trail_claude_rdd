@@ -18,7 +18,9 @@ export const BRAND = {
 };
 
 export const MEDIA = {
-  hero: "https://media.base44.com/images/public/6ac642d1902df59a2cd48236/06c43d327_generated_image.png",
+  // Stored in frontend/public so the home page never depends on an outside server.
+  hero: "/hero-road-2560.jpg",
+  heroSmall: "/hero-road-1280.jpg",
   analysis: "https://media.base44.com/images/public/6ac642d1902df59a2cd48236/bcad63720_generated_image.png",
   report: "https://media.base44.com/images/public/6ac642d1902df59a2cd48236/57b08c760_generated_image.png",
 };

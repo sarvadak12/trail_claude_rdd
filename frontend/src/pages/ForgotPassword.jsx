@@ -1,78 +1,36 @@
-import React, { useState } from "react";
+import React from "react";
 import { Link } from "react-router-dom";
-import { supabase } from "@/lib/supabaseClient";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Mail, ArrowLeft, Loader2 } from "lucide-react";
+import { Mail, ArrowLeft } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
 
+// This version of RoadWatch runs on a local database without an email service,
+// so password reset links cannot be sent. An admin can set a new password from
+// the backend folder:  python db.py reset-password you@example.com NewPassword123
 export default function ForgotPassword() {
-  const [email, setEmail] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/reset-password`,
-      });
-    } catch {
-      // Always show success to avoid email enumeration
-    } finally {
-      setLoading(false);
-      setSent(true);
-    }
-  };
-
   return (
     <AuthLayout
       icon={Mail}
-      title="Reset password"
-      subtitle="We'll send you a link to reset it"
+      title="Forgot your password?"
+      subtitle="Ask the RoadWatch admin to reset it"
       footer={
         <Link to="/login" className="text-primary font-medium hover:underline">
           <ArrowLeft className="w-3 h-3 inline mr-1" />Back to log in
         </Link>
       }
     >
-      {sent ? (
-        <p className="text-sm text-foreground text-center">
-          If an account exists with that email, you'll receive a password reset link shortly.
+      <div className="space-y-3 text-sm text-foreground">
+        <p>
+          RoadWatch stores accounts in its own database and does not send emails, so there is no
+          reset link. The admin can set a new password for you from the backend folder:
         </p>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="email">Email address</Label>
-            <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" aria-hidden="true" />
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                autoFocus
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="pl-10 h-12"
-                required
-              />
-            </div>
-          </div>
-          <Button type="submit" className="w-full h-12 font-medium" disabled={loading}>
-            {loading ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Sending...
-              </>
-            ) : (
-              "Send reset link"
-            )}
-          </Button>
-        </form>
-      )}
+        <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 text-xs">
+          python db.py reset-password you@example.com NewPassword123
+        </pre>
+        <p className="text-muted-foreground">
+          If you know your current password, sign in and use{" "}
+          <Link to="/reset-password" className="text-primary hover:underline">Change password</Link>.
+        </p>
+      </div>
     </AuthLayout>
   );
 }

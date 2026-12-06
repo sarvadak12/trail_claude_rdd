@@ -10,7 +10,7 @@
 import { useState, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, Check, Eye, EyeOff, Loader2, Lock, LogIn, Mail, Route, User, UserPlus } from "lucide-react";
 import AuthVideoPanel from "@/components/auth/AuthVideoPanel";
@@ -97,6 +97,7 @@ function ModeTab({ label, active, onClick }) {
 
 /* ─────────────────────────────────────────────────── forms ─── */
 function LoginForm({ onSuccess, onError, loading, setLoading }) {
+  const { signIn } = useAuth();
   const [email,    setEmail]    = useState("");
   const [password, setPassword] = useState("");
 
@@ -105,7 +106,7 @@ function LoginForm({ onSuccess, onError, loading, setLoading }) {
     onError("");
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      const { error } = await signIn(email, password);
       if (error) throw error;
       onSuccess("Signed in. Taking you in…");
     } catch (err) {
@@ -147,6 +148,7 @@ function LoginForm({ onSuccess, onError, loading, setLoading }) {
 }
 
 function RegisterForm({ onSuccess, onError, loading, setLoading }) {
+  const { signUp } = useAuth();
   const [fullName,        setFullName]        = useState("");
   const [email,           setEmail]           = useState("");
   const [password,        setPassword]        = useState("");
@@ -160,12 +162,9 @@ function RegisterForm({ onSuccess, onError, loading, setLoading }) {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signUp({
-        email, password,
-        options: { data: { full_name: fullName.trim() || undefined } },
-      });
+      const { error } = await signUp(email, password, fullName.trim() || undefined);
       if (error) throw error;
-      onSuccess("Account created! Check your email to confirm.");
+      onSuccess("Account created. Taking you in…");
     } catch (err) {
       onError(err.message || "Registration failed. Please try again.");
       setLoading(false);
@@ -236,7 +235,7 @@ export default function AuthShell({ initialMode = "login" }) {
 
   const handleSuccess = (label) => {
     setSuccess(label);
-    setTimeout(() => navigate(mode === "login" ? "/" : "/login"), 2000);
+    setTimeout(() => navigate("/"), 1200);
   };
 
   const isLogin    = mode === "login";

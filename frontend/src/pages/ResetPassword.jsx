@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { supabase } from "@/lib/supabaseClient";
+import { changePassword } from "@/services/api";
+import { useAuth } from "@/lib/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,27 +10,31 @@ import AuthLayout from "@/components/AuthLayout";
 
 export default function ResetPassword() {
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Supabase sends the user to this page with a session already set via the
-  // magic link in the email — no manual token needed; just call updateUser.
+  // Change password while signed in (the local backend has no reset emails).
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    if (!isAuthenticated) {
+      setError("Sign in first, then change your password here.");
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setError("Passwords do not match");
       return;
     }
     setLoading(true);
     try {
-      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
-      if (updateError) throw updateError;
-      navigate("/login");
+      await changePassword(currentPassword, newPassword);
+      navigate("/profile");
     } catch (err) {
-      setError(err.message || "Failed to reset password");
+      setError(err.message || "Failed to change password");
     } finally {
       setLoading(false);
     }
@@ -38,8 +43,8 @@ export default function ResetPassword() {
   return (
     <AuthLayout
       icon={Lock}
-      title="New password"
-      subtitle="Enter your new password below"
+      title="Change password"
+      subtitle="Enter your current password and a new one"
       footer={
         <Link to="/login" className="text-primary font-medium hover:underline">
           Back to log in
@@ -53,6 +58,23 @@ export default function ResetPassword() {
       )}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-2">
+          <Label htmlFor="current">Current Password</Label>
+          <div className="relative">
+            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" aria-hidden="true" />
+            <Input
+              id="current"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              placeholder="••••••••"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="pl-10 h-12"
+              required
+            />
+          </div>
+        </div>
+        <div className="space-y-2">
           <Label htmlFor="password">New Password</Label>
           <div className="relative">
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" aria-hidden="true" />
@@ -60,7 +82,6 @@ export default function ResetPassword() {
               id="password"
               type="password"
               autoComplete="new-password"
-              autoFocus
               placeholder="••••••••"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
@@ -89,10 +110,10 @@ export default function ResetPassword() {
           {loading ? (
             <>
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              Resetting...
+              Saving...
             </>
           ) : (
-            "Reset password"
+            "Change password"
           )}
         </Button>
       </form>

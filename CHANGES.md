@@ -1,3 +1,18 @@
+# RoadWatch v3: Supabase replaced by a local SQLite backend
+
+- New `backend/db.py` (SQLite storage, accounts, 75 m road-patch grouping with haversine distance,
+  road statistics, trend and quality history) and `backend/api.py` (REST API at `/api`).
+- Photos are saved in `backend/uploads/` and served at `/uploads/...`.
+- `app.py` mounts the API and uploads; it now listens on 127.0.0.1 and prints a clickable localhost link.
+- Frontend: `services/api.js`, `lib/AuthContext.jsx`, login/register, change-password and
+  forgot-password pages now use the backend; `lib/supabaseClient.js` removed. No `.env.local` is
+  needed for a local run.
+- Fixed: the profile page and mobile menu called `logout()`, which did not exist (crash on sign-out).
+- First registered account becomes admin; `python db.py make-admin|reset-password ...` for admin tasks.
+- `backend/test_api.py`: 9 end-to-end API tests. The old Supabase SQL moved to `supabase_legacy/`.
+
+---
+
 # RoadWatch v2 changes
 
 ## Backend

@@ -36,3 +36,9 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+
+# RoadWatch local data (database, uploaded photos, login-token secret)
+backend/roadwatch.db
+backend/roadwatch.db-*
+backend/uploads/
+backend/.roadwatch_secret

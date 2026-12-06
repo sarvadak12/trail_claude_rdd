@@ -1,24 +1,22 @@
-import { supabase } from "@/lib/supabaseClient";
+import { getToken } from "@/lib/authStore";
 import { normalizeDamageKey } from "@/lib/roadwatch";
 
 /**
- * RoadWatch API service — wired to the real Supabase schema.
+ * RoadWatch API service — everything goes to the Python backend at VITE_API_BASE_URL
+ * (default http://localhost:8000):
  *
- * Tables used:
- *   profiles            – user metadata (id mirrors auth.users.id)
- *   road_areas          – spatial clusters
- *   road_reports        – one row per inspection
- *   damage_detections   – YOLO detections belonging to a report
- *   quality_history     – score timeline per road_area
- *   notifications       – (added separately, not in original schema)
- *
- * Python backend (YOLO) at VITE_API_BASE_URL handles /predict only.
+ *   POST /predict            YOLO analysis + quality score
+ *   /api/auth/...            register, login, current user
+ *   /api/reports             saved reports (SQLite: backend/roadwatch.db)
+ *   /api/detections          detected defects
+ *   /api/road-areas          road patches (reports within 75 m) and their history
+ *   /uploads/...             stored photos
  */
 
 /* ─────────────────────────── Python backend helpers ────────────────────── */
 
-const RAW_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "").trim();
-export const API_BASE_URL = RAW_BASE ? RAW_BASE.replace(/\/+$/, "") : "";
+const RAW_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "").trim() || "http://localhost:8000";
+export const API_BASE_URL = RAW_BASE.replace(/\/+$/, "");
 export const API_CONFIGURED = Boolean(API_BASE_URL);
 
 export class ApiError extends Error {
@@ -31,32 +29,59 @@ export class ApiError extends Error {
   }
 }
 
-async function backendRequest(path, { method = "POST", formData, signal } = {}) {
+async function backendRequest(path, { method = "POST", formData, json, signal, query } = {}) {
   if (!API_CONFIGURED) {
     throw new ApiError(
-      "The RoadWatch analysis backend is not connected. Set VITE_API_BASE_URL in your .env.local.",
+      "The RoadWatch backend is not connected. Set VITE_API_BASE_URL in your .env.local.",
       { kind: "unconfigured", path }
     );
   }
+  const headers = { Accept: "application/json" };
+  const token = getToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  let body = formData;
+  if (json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(json);
+  }
+  let url = `${API_BASE_URL}${path}`;
+  if (query) {
+    const params = new URLSearchParams();
+    Object.entries(query).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "" && v !== false) params.set(k, v === true ? "1" : String(v));
+    });
+    const qs = params.toString();
+    if (qs) url += `?${qs}`;
+  }
   let response;
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const headers = { Accept: "application/json" };
-    if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
-    response = await fetch(`${API_BASE_URL}${path}`, { method, headers, body: formData, signal });
+    response = await fetch(url, { method, headers, body, signal });
   } catch (err) {
     if (err?.name === "AbortError") throw err;
-    throw new ApiError("Could not reach the analysis backend. Make sure `python app.py` is running.", { kind: "network", path });
+    throw new ApiError("Could not reach the RoadWatch backend. Make sure `python app.py` is running.", { kind: "network", path });
   }
   const text = await response.text().catch(() => "");
   let payload = null;
   try { payload = text ? JSON.parse(text) : null; } catch { payload = text; }
   if (!response.ok) {
-    const msg = payload?.message || payload?.error || payload?.detail || `Backend error (${response.status})`;
+    const detail = payload?.detail;
+    const msg = payload?.message || payload?.error || (typeof detail === "string" ? detail : null) || `Backend error (${response.status})`;
     throw new ApiError(String(msg), { kind: "http", status: response.status, path });
   }
   return payload;
 }
+
+const apiGet = (path, query) => backendRequest(`/api${path}`, { method: "GET", query });
+
+/* ─────────────────────────── Accounts ─────────────────────────────────── */
+
+export const authLogin = (email, password) =>
+  backendRequest("/api/auth/login", { json: { email, password } });
+export const authRegister = (email, password, fullName) =>
+  backendRequest("/api/auth/register", { json: { email, password, full_name: fullName || undefined } });
+export const authMe = () => apiGet("/auth/me");
+export const changePassword = (currentPassword, newPassword) =>
+  backendRequest("/api/auth/password", { json: { current_password: currentPassword, new_password: newPassword } });
 
 /* ──────────────────────── Small utilities ──────────────────────────────── */
 
@@ -65,9 +90,6 @@ const num = (v) => {
   if (typeof v === "string" && v.trim() !== "") { const p = Number(v); return Number.isFinite(p) ? p : null; }
   return null;
 };
-
-// PostGIS WKT accepted by PostgREST
-const toGeom = (lat, lng) => `SRID=4326;POINT(${lng} ${lat})`;
 
 // Simple hash for image deduplication (not cryptographic)
 async function hashFile(file) {
@@ -218,74 +240,45 @@ export async function analyzeRoadFrame(file, options = {}) {
   return normalizeAnalysis(payload);
 }
 
-/* ──────────────────── Image upload to Supabase Storage ─────────────────── */
+/* ──────────────────── Image upload (legacy helper) ──────────────────────── */
 
-export async function uploadRoadImage(file) {
-  const hash = await hashFile(file);
-  const ext = file.name?.split(".").pop() || "jpg";
-  const path = `reports/${Date.now()}-${hash}.${ext}`;
-  const { error } = await supabase.storage.from("road-images").upload(path, file, { upsert: false });
-  if (error) throw new ApiError(`Image upload failed: ${error.message}`, { kind: "storage" });
-  const { data: { publicUrl } } = supabase.storage.from("road-images").getPublicUrl(path);
-  return { url: publicUrl, hash, path };
+export async function uploadRoadImage() {
+  // Photos are now uploaded together with the report (see submitRoadReport / saveAnalysisReport).
+  throw new ApiError("uploadRoadImage is no longer used; send the image with the report.", { kind: "input" });
 }
 
 /* ─────────────── Submit report: upload image + save to DB ──────────────── */
 
 export async function submitRoadReport(formData = {}) {
   // Manual report from the public form (ReportForm.jsx). There is no model run
-  // here, so the report has NO quality score: it is stored as "unrated" instead
-  // of being given a fake score. The photo is optional.
-  const { data: { user } } = await supabase.auth.getUser();
-
-  let imageUrl = formData.image_url ?? null;
-  let imageHash = formData.image_hash ?? null;
+  // here, so the report has NO quality score: it is stored as "unrated".
+  // Works without signing in. The photo is optional.
   const file = formData.imageFile ?? formData.image ?? null;   // ReportForm passes `image`
-  if (file instanceof File) {
-    const uploaded = await uploadRoadImage(file);
-    imageUrl = uploaded.url;
-    imageHash = uploaded.hash;
-  }
-
+  const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const lat = num(formData.latitude);
   const lng = num(formData.longitude);
-  const hasCoords = lat !== null && lng !== null && !(lat === 0 && lng === 0);
-  const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
-
-  const reportRow = {
-    user_id: user?.id ?? null,
+  const data = {
+    kind: "manual",
     name: text(formData.name),
     email: text(formData.email),
     location: text(formData.location),
     damage_type: text(formData.damageType ?? formData.damage_type),
     description: text(formData.description),
-    image_url: imageUrl,
-    image_hash: imageHash,
-    latitude: hasCoords ? lat : null,
-    longitude: hasCoords ? lng : null,
-    ...(hasCoords ? { location_geom: toGeom(lat, lng) } : {}),
-    location_source: hasCoords ? formData.location_source ?? "manual_location" : "location_unavailable",
-    authenticity_status: hasCoords ? "manual_unverified" : "no_location",
-    road_quality_score: null,
-    quality_category: null,
-    processing_status: "completed",
-    is_public: true,
+    latitude: lat,
+    longitude: lng,
+    location_source: formData.location_source ?? null,
   };
-
-  const { data: report, error: reportError } = await supabase
-    .from("road_reports")
-    .insert(reportRow)
-    .select()
-    .single();
-  if (reportError) throw new ApiError(reportError.message, { kind: "supabase" });
-  return normalizeReport(report);
+  const form = new FormData();
+  form.append("data", JSON.stringify(data));
+  if (file instanceof File) form.append("image", await prepareImageForStorage(file));
+  const row = await backendRequest("/api/reports", { formData: form });
+  return normalizeReport(row);
 }
 
 /* ─────────── Save a completed analysis (Upload page → Road History) ─────── */
 
-const STORAGE_LIMIT_BYTES = 8 * 1024 * 1024 - 64 * 1024; // bucket limit is 8 MB (see supabase_setup.sql)
+const STORAGE_LIMIT_BYTES = 8 * 1024 * 1024 - 64 * 1024; // keep uploads under 8 MB
 const STORAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic"];
-const EXT_BY_TYPE = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic" };
 
 function canvasToBlob(canvas, type, quality) {
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), type, quality));
@@ -326,9 +319,6 @@ async function prepareImageForStorage(file) {
   throw new ApiError("This image is still larger than 8 MB after compression. Try a smaller image.", { kind: "storage" });
 }
 
-const isDuplicateStorageError = (error) =>
-  String(error?.statusCode) === "409" || /already exists|duplicate/i.test(error?.message || "");
-
 /**
  * Persists a finished analysis using the existing tables:
  *   road_reports (one row)  +  damage_detections (one row per detection)  +  road-images bucket.
@@ -343,247 +333,76 @@ export async function saveAnalysisReport({ reportId, file, analysis, location = 
   if (!reportId) throw new ApiError("Missing report id.", { kind: "input" });
   if (!(file instanceof Blob)) throw new ApiError("The analysed image is no longer available. Analyze it again to save.", { kind: "input" });
   if (!analysis) throw new ApiError("There is no analysis result to save.", { kind: "input" });
+  if (!getToken()) throw new ApiError("Sign in to save this report to Road History.", { kind: "auth" });
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new ApiError("Sign in to save this report to Road History.", { kind: "auth" });
-
-  /* 0. resolve / create road area for this location */
-  const hasCoordsPre = Boolean(location) && num(location?.lat) !== null && num(location?.lng) !== null;
-  let resolvedRoadAreaId = null;
-  if (hasCoordsPre) {
-    resolvedRoadAreaId = await resolveRoadArea(num(location.lat), num(location.lng), placeName?.trim() || null, null);
-  }
-
-  /* 1. image (deterministic path so a retry reuses the same object) */
-  const uploadFile = await prepareImageForStorage(file);
-  const ext = EXT_BY_TYPE[uploadFile.type] || "jpg";
-  const path = `reports/${reportId}.${ext}`;
-  const { error: uploadError } = await supabase.storage
-    .from("road-images")
-    .upload(path, uploadFile, { upsert: false, contentType: uploadFile.type });
-  if (uploadError && !isDuplicateStorageError(uploadError)) {
-    throw new ApiError(`Image upload failed: ${uploadError.message}`, { kind: "storage" });
-  }
-  const { data: { publicUrl } } = supabase.storage.from("road-images").getPublicUrl(path);
-  const imageHash = await hashFile(file);
-
-  /* 2. report row */
-  const detections = analysis.detections || [];
-  const top = detections.reduce((best, d) => ((d.confidence ?? 0) > (best?.confidence ?? -1) ? d : best), null);
   const hasCoords = Boolean(location) && num(location.lat) !== null && num(location.lng) !== null;
-  const lat = hasCoords ? num(location.lat) : null;
-  const lng = hasCoords ? num(location.lng) : null;
-
-  const reportRow = {
-    ...(resolvedRoadAreaId ? { road_area_id: resolvedRoadAreaId } : {}),
+  const data = {
+    kind: "analysis",
     id: reportId,
-    user_id: user.id,
-    image_url: publicUrl,
-    image_hash: imageHash,
-    latitude: lat,
-    longitude: lng,
-    ...(hasCoords ? { location_geom: toGeom(lat, lng) } : {}),
+    latitude: hasCoords ? num(location.lat) : null,
+    longitude: hasCoords ? num(location.lng) : null,
     location_source: hasCoords ? location.source || "manual_location" : "location_unavailable",
     location_accuracy_meters: hasCoords ? num(location.accuracy) : null,
-    authenticity_status: hasCoords
-      ? { browser_gps: "verified_gps", exif_gps: "exif_unverified" }[location.source] || "manual_unverified"
-      : "no_location",
-    road_quality_score: analysis.qualityScore ?? null,
-    ...(analysis.scoringVersion ? { scoring_version: analysis.scoringVersion } : {}),
-    quality_category: analysis.qualityScore === null || analysis.qualityScore === undefined ? null : analysis.qualityCategory ?? null,
-    processing_status: "completed",
+    location: placeName?.trim() || null,
     is_public: Boolean(isPublic),
     description: analysis.summary ?? null,
-    location: placeName?.trim() || null,
-    damage_type: top?.type ?? null,
-    confidence: top?.confidence ?? null,
-    detections: detections.map((d) => ({
-      class_name: d.type,
-      confidence: d.confidence,
-      severity: d.raw?.severity ?? null,
-      affected_area_ratio: num(d.raw?.affected_area_ratio),
-      bbox: d.box ? [d.box.x, d.box.y, d.box.w, d.box.h] : null,
+    image_hash: await hashFile(file),
+    // The backend re-scores these with scoring.py, so the saved score always follows one formula.
+    detections: (analysis.detections || []).map((d) => ({
+      class_name: d.raw?.class_name ?? d.type,
+      confidence: d.confidence ?? 0,
+      affected_area_ratio: num(d.raw?.affected_area_ratio) ?? 0,
+      bbox: d.box ? [d.box.x, d.box.y, d.box.w, d.box.h] : null,   // normalised top-left x, y, w, h
     })),
   };
-
-  const { error: insertError } = await supabase.from("road_reports").insert(reportRow);
-  const alreadySaved = insertError?.code === "23505"; // same id inserted by an earlier attempt
-  if (insertError && !alreadySaved) {
-    throw new ApiError(`Report could not be saved: ${insertError.message}`, { kind: "supabase" });
-  }
-
-  /* 3. detections — all rows in one statement; skipped if a previous attempt already wrote them */
-  if (detections.length > 0) {
-    let needDetections = true;
-    if (alreadySaved) {
-      const { count } = await supabase
-        .from("damage_detections")
-        .select("id", { count: "exact", head: true })
-        .eq("report_id", reportId);
-      needDetections = !count;
-    }
-    if (needDetections) {
-      const rows = detections.map((d) => ({
-        report_id: reportId,
-        damage_type: d.type ?? "other_damage",
-        confidence: d.confidence ?? 0,
-        severity: d.raw?.severity ?? "unknown",   // set by backend/scoring.py
-        affected_area_ratio: num(d.raw?.affected_area_ratio) ?? 0,
-        bbox: d.box ? [d.box.x, d.box.y, d.box.w, d.box.h] : [0, 0, 0, 0],
-      }));
-      const { error: detError } = await supabase.from("damage_detections").insert(rows);
-      if (detError) {
-        // Do not leave a half-saved report behind; the retry starts clean with the same id.
-        await supabase.from("road_reports").delete().eq("id", reportId);
-        throw new ApiError(`Detections could not be saved: ${detError.message}`, { kind: "supabase" });
-      }
-    }
-  }
-
-  /* 4. read it back so "saved" means "it is really in the database" */
-  const saved = await getRoadReport(reportId);
-  return { report: saved, imageUrl: publicUrl };
+  const form = new FormData();
+  form.append("data", JSON.stringify(data));
+  form.append("image", await prepareImageForStorage(file));
+  const row = await backendRequest("/api/reports", { formData: form });
+  const report = normalizeReport(row);
+  return { report, imageUrl: report.imageUrl };
 }
 
 /* ──────────────── Road Reports list (with detections join) ─────────────── */
 
-// `status` is the workflow column (open / in_progress / resolved / closed);
-// `qualityCategory` is the model's Good / Fair / Poor / Critical label.
-function applyStatusFilters(query, filters = {}) {
-  if (filters.qualityCategory) query = query.eq("quality_category", filters.qualityCategory);
-  if (filters.status)          query = query.eq("processing_status", filters.status);
-  if (filters.sort) {
-    const asc = !filters.sort.startsWith("-");
-    const col = filters.sort.replace(/^-/, "");
-    query = query.order(col, { ascending: asc });
-  }
-  return query;
-}
-
+// `status` filters processing_status; `qualityCategory` is the Good / Fair / Poor / Critical label.
+const reportQuery = (filters = {}) => ({
+  quality_category: filters.qualityCategory,
+  status: filters.status,
+  road_area_id: filters.road_area_id,
+  damage_type: filters.damage_type,
+  search: filters.search?.trim(),
+  sort: filters.sort,
+});
 export async function getRoadReports(filters = {}) {
-  // PostgREST does not support filtering on embedded foreign-table columns
-  // via .or(). For search we resolve matching road_area_ids first, then
-  // filter road_reports by those IDs.
-  let areaIds = null;
-  if (filters.search && filters.search.trim()) {
-    const term = filters.search.trim();
-    const { data: areas } = await supabase
-      .from("road_areas")
-      .select("id")
-      .or(`road_name.ilike.%${term}%,city.ilike.%${term}%`);
-    // If no areas match we still want to run the query (it will return 0 rows).
-    areaIds = (areas ?? []).map((a) => a.id);
-  }
-
-  let query = supabase
-    .from("road_reports")
-    .select(`
-      *,
-      profiles ( full_name ),
-      road_areas ( road_name, city ),
-      damage_detections ( id, damage_type, confidence, severity, bbox )
-    `, { count: "exact" })
-    .order("created_at", { ascending: false });
-
-  query = applyStatusFilters(query, filters);
-
-  if (areaIds !== null) {
-    if (areaIds.length === 0) {
-      // No matching areas — return empty result immediately.
-      return { items: [], total: 0, hasMore: false };
-    }
-    query = query.in("road_area_id", areaIds);
-  }
-
-  if (filters.damage_type) {
-    // Filter via the damage_detections join — fetch matching report_ids first.
-    const { data: dets } = await supabase
-      .from("damage_detections")
-      .select("report_id")
-      .eq("damage_type", filters.damage_type);
-    const reportIds = [...new Set((dets ?? []).map((d) => d.report_id))];
-    if (reportIds.length === 0) return { items: [], total: 0, hasMore: false };
-    query = query.in("id", reportIds);
-  }
-
-  if (filters.page && filters.limit) {
-    const from = (filters.page - 1) * filters.limit;
-    query = query.range(from, from + filters.limit - 1);
-  } else {
-    query = query.limit(50);
-  }
-
-  const { data, error, count } = await query;
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
-  return { items: (data ?? []).map(normalizeReport), total: count ?? 0, hasMore: null };
+  const limit = filters.page && filters.limit ? filters.limit : 50;
+  const page = filters.page && filters.limit ? filters.page : 1;
+  const { items, total } = await apiGet("/reports", { ...reportQuery(filters), limit, page });
+  return { items: (items ?? []).map(normalizeReport), total: total ?? 0, hasMore: page * limit < (total ?? 0) };
 }
 
 export async function getRoadReport(id) {
-  const { data, error } = await supabase
-    .from("road_reports")
-    .select(`
-      *,
-      profiles ( full_name ),
-      road_areas ( road_name, city ),
-      damage_detections ( id, damage_type, confidence, severity, bbox )
-    `)
-    .eq("id", id)
-    .single();
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
-  return normalizeReport(data);
+  return normalizeReport(await apiGet(`/reports/${encodeURIComponent(id)}`));
 }
 
 /* ──────────────────── History ──────────────────────────────────────────── */
 
 export async function getRoadHistory(filters = {}) {
-  let query = supabase
-    .from("road_reports")
-    .select(`
-      *,
-      profiles ( full_name ),
-      road_areas ( road_name, city ),
-      damage_detections ( id, damage_type, confidence, severity, bbox )
-    `)
-    .order("created_at", { ascending: false })
-    .limit(100);
-
-  query = applyStatusFilters(query, filters);
-  if (filters.road_area_id) query = query.eq("road_area_id", filters.road_area_id);
-
-  const { data, error } = await query;
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
-  let items = (data ?? []).map(normalizeReport);
-  if (filters.damage_type) {
-    items = items.filter((report) =>
-      report.detections.some((d) => normalizeDamageKey(d.type) === filters.damage_type)
-    );
-  }
-  return items;
+  const { items } = await apiGet("/reports", { ...reportQuery(filters), limit: 100 });
+  return (items ?? []).map(normalizeReport);
 }
 
 /* ──────────────────── Map locations ────────────────────────────────────── */
 
 export async function getRoadLocations() {
-  const { data, error } = await supabase
-    .from("road_reports")
-    .select(`
-      id, latitude, longitude, road_quality_score, quality_category, created_at, location,
-      road_areas ( road_name ),
-      damage_detections ( damage_type )
-    `)
-    .not("latitude", "is", null)
-    .not("longitude", "is", null)
-    .order("created_at", { ascending: false })
-    .limit(200);
-
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
+  const { items: data } = await apiGet("/reports", { has_location: true, limit: 200 });
   return (data ?? []).map((row) => ({
     id: String(row.id),
     name: row.road_areas?.road_name ?? row.location ?? `${row.latitude?.toFixed(4)}, ${row.longitude?.toFixed(4)}`,
     lat: num(row.latitude),
     lng: num(row.longitude),
     damageType: row.damage_detections?.[0]?.damage_type ?? null,
-    latestStatus: row.quality_category ?? null,
+    latestStatus: normalizeCategory(row.quality_category),
     qualityScore: num(row.road_quality_score),
     lastReportedAt: row.created_at ?? null,
     raw: row,
@@ -593,11 +412,10 @@ export async function getRoadLocations() {
 /* ──────────────────── Analytics ────────────────────────────────────────── */
 
 export async function getRoadAnalytics() {
-  const [{ data: reports, error: e1 }, { data: detections, error: e2 }] = await Promise.all([
-    supabase.from("road_reports").select("quality_category, road_quality_score, created_at"),
-    supabase.from("damage_detections").select("damage_type"),
+  const [{ items: reports }, detections] = await Promise.all([
+    apiGet("/reports", { limit: 5000 }),
+    apiGet("/detections", { limit: 10000 }),
   ]);
-  if (e1) throw new ApiError(e1.message, { kind: "supabase" });
 
   const rows = reports ?? [];
   const dets = detections ?? [];
@@ -613,7 +431,7 @@ export async function getRoadAnalytics() {
     potholes: byType["pothole"] ?? 0,
     cracks: (byType["longitudinal_crack"] ?? 0) + (byType["transverse_crack"] ?? 0) + (byType["alligator_crack"] ?? 0),
     locations: rows.length,
-    resolved: rows.filter((r) => r.quality_category === "Good").length,
+    resolved: rows.filter((r) => normalizeCategory(r.quality_category) === "Good").length,
     open: rows.filter((r) => r.quality_category === "Critical" || r.quality_category === "Poor").length,
     avgQualityScore: rows.length
       ? Math.round(rows.reduce((s, r) => s + (num(r.road_quality_score) ?? 0), 0) / rows.length)
@@ -632,11 +450,7 @@ export async function getRoadAnalytics() {
 /* ──────────────────── Deterioration (quality_history) ──────────────────── */
 
 export async function getDeteriorationData(period = "monthly") {
-  const { data, error } = await supabase
-    .from("road_reports")
-    .select("road_quality_score, quality_category, created_at, damage_detections ( damage_type )")
-    .order("created_at", { ascending: true });
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
+  const { items: data } = await apiGet("/reports", { sort: "created_at", order: "asc", limit: 5000 });
   const rows = data ?? [];
 
   const buckets = {};
@@ -715,37 +529,18 @@ const slugOther = (v) => String(v ?? "other_corruption").toLowerCase().replace(/
 export async function getHistoryAnalytics(filters = {}) {
   const period = filters.period || "monthly";
 
-  let query = supabase
-    .from("road_reports")
-    .select(`
-      id,
-      created_at,
-      processing_status,
-      damage_detections ( damage_type )
-    `)
-    .order("created_at", { ascending: true })
-    .limit(1000);
-
-  if (filters.status) query = query.eq("processing_status", filters.status);
-  if (filters.road_area_id) query = query.eq("road_area_id", filters.road_area_id);
-
-  // If damage_type filter: pre-resolve matching report IDs via damage_detections
-  if (filters.damage_type) {
-    const { data: dets } = await supabase
-      .from("damage_detections")
-      .select("report_id")
-      .eq("damage_type", filters.damage_type);
-    const ids = [...new Set((dets ?? []).map((d) => d.report_id))];
-    if (ids.length === 0) {
-      return { timeSeries: [], byDamageType: _allDamageTypesZero(), totalReports: 0 };
-    }
-    query = query.in("id", ids);
+  const { items } = await apiGet("/reports", {
+    status: filters.status,
+    road_area_id: filters.road_area_id,
+    damage_type: filters.damage_type,
+    sort: "created_at",
+    order: "asc",
+    limit: 1000,
+  });
+  const rows = items ?? [];
+  if (filters.damage_type && rows.length === 0) {
+    return { timeSeries: [], byDamageType: _allDamageTypesZero(), totalReports: 0 };
   }
-
-  const { data, error } = await query;
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
-
-  const rows = data ?? [];
 
   /* ── bucket by time period ── */
   const timeBuckets = {};
@@ -815,20 +610,7 @@ function _allDamageTypesZero() {
 /* ──────────────────── Detections list ─────────────────────────────────── */
 
 export async function getDetections(filters = {}) {
-  let query = supabase
-    .from("damage_detections")
-    .select(`
-      id, damage_type, confidence, severity, bbox, created_at,
-      road_reports ( id, latitude, longitude, road_areas ( road_name ) )
-    `)
-    .order("created_at", { ascending: false })
-    .limit(100);
-
-  if (filters.damage_type) query = query.eq("damage_type", filters.damage_type);
-  if (filters.severity) query = query.eq("severity", filters.severity);
-
-  const { data, error } = await query;
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
+  const data = await apiGet("/detections", { damage_type: filters.damage_type, severity: filters.severity, limit: 100 });
 
   return (data ?? []).map((d) => ({
     ...normalizeDetection(d),
@@ -845,32 +627,19 @@ export async function getDetections(filters = {}) {
 /* ──────────────────── Highlights (recent critical reports) ─────────────── */
 
 export async function getHighlights() {
-  const { data, error } = await supabase
-    .from("road_reports")
-    .select(`
-      *,
-      road_areas ( road_name ),
-      damage_detections ( damage_type, confidence, severity )
-    `)
-    .order("created_at", { ascending: false })
-    .limit(5);
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
-  return (data ?? []).map(normalizeReport);
+  const { items } = await apiGet("/reports", { limit: 5 });
+  return (items ?? []).map(normalizeReport);
 }
 
 /* ──────────────────── Notifications ───────────────────────────────────── */
 
 export async function getNotifications() {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
-  const { data, error } = await supabase
-    .from("notifications")
-    .select("*")
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false })
-    .limit(50);
-  if (error) {
-    console.warn("notifications table error:", error.message);
+  if (!getToken()) return [];
+  let data;
+  try {
+    data = await apiGet("/notifications");
+  } catch (error) {
+    console.warn("notifications error:", error.message);
     return [];
   }
   return (data ?? []).map((row) => ({
@@ -888,59 +657,46 @@ export async function getNotifications() {
 /* ──────────────────── Profile (auth + profiles table) ──────────────────── */
 
 export async function getUserProfile() {
-  const { data: { user }, error: authErr } = await supabase.auth.getUser();
-  if (authErr || !user) throw new ApiError("Not signed in.", { kind: "auth" });
-
-  const { data: profile } = await supabase.from("profiles").select("*").eq("id", user.id).single();
-
+  if (!getToken()) throw new ApiError("Not signed in.", { kind: "auth" });
+  const user = await apiGet("/auth/me");
   return {
-    name: profile?.full_name ?? user.user_metadata?.full_name ?? null,
+    name: user.full_name ?? null,
     email: user.email ?? null,
-    avatarUrl: profile?.avatar_url ?? user.user_metadata?.avatar_url ?? null,
-    phone: user.phone ?? null,
-    role: user.user_metadata?.role ?? null,
-    reputationScore: profile?.reputation_score ?? null,
+    avatarUrl: user.avatar_url ?? null,
+    phone: null,
+    role: user.role ?? null,
+    reputationScore: null,
     joinedAt: user.created_at ?? null,
-    reports: null,
-    detections: null,
+    reports: user.reports ?? null,
+    detections: user.detections ?? null,
     resolved: null,
-    raw: { user, profile },
+    raw: { user },
   };
 }
 
 export async function updateUserProfile(updates = {}) {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new ApiError("Not signed in.", { kind: "auth" });
-
-  // Update profiles table
-  const { error: profileErr } = await supabase
-    .from("profiles")
-    .upsert({ id: user.id, ...updates, updated_at: new Date().toISOString() });
-  if (profileErr) throw new ApiError(profileErr.message, { kind: "supabase" });
-
-  // Also update auth metadata if name provided
-  if (updates.full_name) {
-    await supabase.auth.updateUser({ data: { full_name: updates.full_name } });
-  }
+  if (!getToken()) throw new ApiError("Not signed in.", { kind: "auth" });
+  const fullName = updates.full_name ?? updates.name;
+  await backendRequest("/api/auth/me", {
+    method: "PATCH",
+    json: { full_name: fullName ?? undefined, avatar_url: updates.avatar_url ?? undefined },
+  });
   return getUserProfile();
 }
 
 /* ──────────────────── Users (from profiles table) ──────────────────────── */
 
 export async function getUsers() {
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("id, full_name, avatar_url, reputation_score, created_at")
-    .order("created_at", { ascending: false });
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
+  const data = await apiGet("/users");
   return (data ?? []).map((r) => ({
     id: String(r.id),
     name: r.full_name ?? null,
-    email: null,
-    role: null,
+    email: r.email ?? null,
+    role: r.role ?? null,
     status: null,
     avatarUrl: r.avatar_url ?? null,
-    reputationScore: r.reputation_score ?? null,
+    reputationScore: null,
+    reportCount: r.report_count ?? 0,
     createdAt: r.created_at ?? null,
     raw: r,
   }));
@@ -949,13 +705,7 @@ export async function getUsers() {
 /* ──────────────────── Road Areas ───────────────────────────────────────── */
 
 export async function getRoadAreas() {
-  const { data, error } = await supabase
-    .from("road_areas")
-    .select("*")
-    .order("latest_observed_date", { ascending: false })
-    .limit(100);
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
-  return data ?? [];
+  return (await apiGet("/road-areas", { limit: 100 })) ?? [];
 }
 
 /* ──────────────────── Per-road tracking helpers ────────────────────────── */
@@ -965,24 +715,9 @@ export async function getRoadAreas() {
  * Returns the road_area UUID string, or null on any error / invalid coords.
  * Never throws — failures are silent so report saving always succeeds.
  */
-export async function resolveRoadArea(lat, lng, roadName = null, city = null) {
-  if (lat == null || lng == null) return null;
-  try {
-    const { data, error } = await supabase.rpc("find_or_create_road_area", {
-      p_lat: lat,
-      p_lng: lng,
-      p_road_name: roadName || "Unknown Road",
-      p_city: city || "Unknown City",
-    });
-    if (error) {
-      console.warn("[resolveRoadArea] RPC error:", error.message);
-      return null;
-    }
-    return data ?? null;
-  } catch (err) {
-    console.warn("[resolveRoadArea] unexpected error:", err);
-    return null;
-  }
+export async function resolveRoadArea() {
+  // Road patches are now assigned by the backend when a report is saved.
+  return null;
 }
 
 /**
@@ -990,13 +725,7 @@ export async function resolveRoadArea(lat, lng, roadName = null, city = null) {
  * recently observed first. Used to populate road selector dropdowns.
  */
 export async function getRoadsWithReports() {
-  const { data, error } = await supabase
-    .from("road_areas")
-    .select("id, road_name, city, report_count, current_quality_score, latest_observed_date, trend_status")
-    .gt("report_count", 0)
-    .order("latest_observed_date", { ascending: false })
-    .limit(200);
-  if (error) throw new ApiError(error.message, { kind: "supabase" });
+  const data = await apiGet("/road-areas", { with_reports: true, limit: 200 });
   return (data ?? []).map((r) => ({
     id: r.id,
     name: r.road_name ?? "Unknown Road",
@@ -1019,23 +748,10 @@ export async function getRoadsWithReports() {
 export async function getPerRoadHistory(roadAreaId, period = "monthly") {
   if (!roadAreaId) throw new ApiError("road_area_id is required", { kind: "input" });
 
-  const [{ data: areaData, error: areaErr }, { data: reportsData, error: repErr }] = await Promise.all([
-    supabase.from("road_areas").select("*").eq("id", roadAreaId).single(),
-    supabase
-      .from("road_reports")
-      .select(`
-        *,
-        profiles ( full_name ),
-        road_areas ( road_name, city ),
-        damage_detections ( id, damage_type, confidence, severity, bbox )
-      `)
-      .eq("road_area_id", roadAreaId)
-      .order("created_at", { ascending: true })
-      .limit(500),
+  const [areaData, { items: reportsData }] = await Promise.all([
+    apiGet(`/road-areas/${encodeURIComponent(roadAreaId)}`),
+    apiGet("/reports", { road_area_id: roadAreaId, sort: "created_at", order: "asc", limit: 500 }),
   ]);
-
-  if (areaErr) throw new ApiError(areaErr.message, { kind: "supabase" });
-  if (repErr) throw new ApiError(repErr.message, { kind: "supabase" });
 
   const rows = reportsData ?? [];
 
@@ -1102,6 +818,10 @@ export const api = {
   analyzeRoadVideo,
   analyzeRoadFrame,
   uploadRoadImage,
+  authLogin,
+  authRegister,
+  authMe,
+  changePassword,
   getRoadReports,
   getRoadReport,
   submitRoadReport,

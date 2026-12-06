@@ -15,11 +15,13 @@ Frontend env: VITE_API_BASE_URL=http://localhost:8000
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from ultralytics import YOLO
 from PIL import Image, ImageOps
 import io, logging, os
 
 from scoring import assess, SCORING_VERSION
+from api import api_app, UPLOAD_DIR   # accounts, reports, road history (SQLite)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 log = logging.getLogger("roadwatch")
@@ -38,6 +40,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Database API (/api/...) and stored photos (/uploads/...)
+app.mount("/api", api_app)
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 log.info("Loading YOLO model from %s …", MODEL_PATH)
 try:
@@ -154,4 +160,5 @@ async def predict(image: UploadFile = File(...)):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)
+    print("\n  RoadWatch backend:  http://localhost:8000      (API test page: http://localhost:8000/docs)\n")
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)

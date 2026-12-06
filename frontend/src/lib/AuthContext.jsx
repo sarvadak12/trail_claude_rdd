@@ -1,75 +1,64 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { supabase } from '@/lib/supabaseClient'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { authLogin, authMe, authRegister } from '@/services/api'
+import { getToken, onTokenChange, setToken } from '@/lib/authStore'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
-  const [authUser, setAuthUser] = useState(null)
-  const [sessionChecked, setSessionChecked] = useState(false)
-  // Which user id the loaded profile belongs to (so we know when it is stale/loading).
-  const [profile, setProfile] = useState({ id: null, role: null, fullName: null })
+  const [user, setUser] = useState(null)
+  const [checking, setChecking] = useState(true)
 
-  // 1. Track the Supabase session.
-  useEffect(() => {
-    let isMounted = true
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (isMounted) {
-        setAuthUser(data?.session?.user ?? null)
-        setSessionChecked(true)
-      }
-    })
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (isMounted) setAuthUser(session?.user ?? null)
-    })
-
-    return () => {
-      isMounted = false
-      listener?.subscription?.unsubscribe()
+  // Load the signed-in user from the stored token (and again whenever it changes).
+  const refresh = useCallback(async () => {
+    if (!getToken()) {
+      setUser(null)
+      setChecking(false)
+      return
+    }
+    try {
+      setUser(await authMe())
+    } catch (err) {
+      if (err?.status === 401) setToken(null) // expired or invalid
+      setUser(null)
+    } finally {
+      setChecking(false)
     }
   }, [])
 
-  // 2. Load the role from public.profiles. A Supabase user's own `role` field is always
-  //    "authenticated", so it can never tell us who is an admin.
-  const userId = authUser?.id ?? null
   useEffect(() => {
-    if (!userId) return undefined
-    let cancelled = false
+    refresh()
+    return onTokenChange(() => refresh())
+  }, [refresh])
 
-    supabase
-      .from('profiles')
-      .select('role, full_name')
-      .eq('id', userId)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!cancelled) setProfile({ id: userId, role: data?.role ?? 'user', fullName: data?.full_name ?? null })
-      })
-      .catch(() => {
-        if (!cancelled) setProfile({ id: userId, role: 'user', fullName: null })
-      })
-
-    return () => {
-      cancelled = true
+  // Same { data, error } shape the pages already expect.
+  const signIn = async (email, password) => {
+    try {
+      const { token, user: u } = await authLogin(email, password)
+      setToken(token)
+      setUser(u)
+      return { data: { user: u }, error: null }
+    } catch (error) {
+      return { data: null, error }
     }
-  }, [userId])
+  }
 
-  const profileLoading = !!userId && profile.id !== userId
-  const isLoadingAuth = !sessionChecked || profileLoading
+  const signUp = async (email, password, fullName) => {
+    try {
+      const { token, user: u } = await authRegister(email, password, fullName)
+      setToken(token)
+      setUser(u)
+      return { data: { user: u }, error: null }
+    } catch (error) {
+      return { data: null, error }
+    }
+  }
 
-  const user = useMemo(
-    () => (authUser ? { ...authUser, role: profile.id === authUser.id ? profile.role : 'user' } : null),
-    [authUser, profile]
-  )
+  const signOut = async () => {
+    setToken(null)
+    setUser(null)
+    return { error: null }
+  }
 
-  const signUp = (email, password, fullName) =>
-    supabase.auth.signUp({
-      email,
-      password,
-      options: fullName ? { data: { full_name: fullName } } : undefined,
-    })
-  const signIn = (email, password) => supabase.auth.signInWithPassword({ email, password })
-  const signOut = () => supabase.auth.signOut()
   const navigateToLogin = () => { window.location.href = '/login' }
 
   return (
@@ -77,13 +66,15 @@ export function AuthProvider({ children }) {
       user,
       isAuthenticated: !!user,
       isAdmin: user?.role === 'admin',
-      isLoadingAuth,
+      isLoadingAuth: checking,
       isLoadingPublicSettings: false,
       authError: null,
-      authChecked: !isLoadingAuth,
+      authChecked: !checking,
       signUp,
       signIn,
       signOut,
+      logout: signOut,
+      refreshUser: refresh,
       navigateToLogin,
     }}>
       {children}
@@ -100,6 +91,10 @@ export function useAuth() {
     isLoadingPublicSettings: false,
     authError: null,
     authChecked: true,
+    signIn: async () => ({ error: new Error('Auth is not available.') }),
+    signUp: async () => ({ error: new Error('Auth is not available.') }),
+    signOut: async () => ({ error: null }),
+    logout: async () => ({ error: null }),
     navigateToLogin: () => {},
   }
 }

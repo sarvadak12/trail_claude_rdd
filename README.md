@@ -9,20 +9,27 @@ RoadWatch is a web app where a user uploads a road photo. A YOLOv8 model finds t
 - **Location**: from the photo's EXIF GPS, the browser's GPS, or entered by hand.
 - **Historical analysis**: per-road timelines, deterioration trend (Improving / Stable / Deteriorating), damage-type breakdown, a map coloured by condition, and an admin dashboard.
 - **Reports**: saved per user (private or public), with PDF/JSON export and a public manual report form.
+- **Self-contained**: one Python backend with a SQLite database and local photo storage — no cloud account needed.
 
 ## Architecture
 
 ```
-React (Vite) frontend ──image──▶ FastAPI backend (YOLOv8 + scoring.py)
-        │                                   │
-        │◀──── detections, score, breakdown ┘
-        │
-        └──save report──▶ Supabase (PostgreSQL + PostGIS + Storage + Auth)
-                             ├─ road_areas        one row per ~75 m road patch
-                             ├─ road_reports      one row per analysed photo
-                             ├─ damage_detections one row per detected defect
-                             └─ quality_history   score timeline per patch (filled by trigger)
+React (Vite) frontend  ──────────────▶  FastAPI backend (python app.py, port 8000)
+                                          ├─ POST /predict     YOLOv8 + scoring.py
+                                          ├─ /api/...          accounts, reports, road history (api.py)
+                                          └─ /uploads/...      stored photos
+                                                   │
+                                                   ▼
+                                     SQLite database  backend/roadwatch.db  (db.py)
+                                          ├─ users              email + hashed password, role
+                                          ├─ road_areas         one row per ~75 m road patch
+                                          ├─ road_reports       one row per analysed photo (lat/lng, image URL)
+                                          ├─ damage_detections  one row per detected defect
+                                          └─ quality_history    score timeline per patch
 ```
+
+There is nothing to install or configure for the database: `roadwatch.db` and the `uploads/`
+folder are created the first time the backend starts.
 
 ## Model
 
@@ -79,38 +86,47 @@ The model's class codes (such as `D40_pothole`) are mapped to these names first,
 | One large pothole, 80 % confidence | 100 − 40×1.0×1.0×0.8 = 100 − 32 | **68.0 (Fair)** |
 | Two such potholes | 100 − (32 + 32×0.7) | **45.6 (Poor)** |
 
-## Historical analysis
+## Geolocation and historical analysis
 
-When a signed-in user saves a report that has coordinates, `find_or_create_road_area()` attaches it to the nearest road patch within 75 m, or creates a new patch.
+Location comes from the photo's EXIF GPS, the browser's GPS, or is entered by hand, and is stored as
+latitude/longitude on the report.
 
-A database trigger (from `roadwatch_v2_migration.sql`) then:
-- adds the score to `quality_history`
-- recomputes the patch's report count, contributors, current and previous score, condition and trend
+When a report with coordinates is saved, `find_or_create_area()` in `db.py` measures the
+great-circle (haversine) distance to every nearby road patch and attaches the report to the closest
+one within 75 m; if there is none, the report starts a new patch.
 
-The trend compares the latest score with the average of up to three earlier scores. A change of more than 5 points either way counts as **Improving** or **Deteriorating**.
+After every save or delete, `refresh_area()` recomputes the patch's report count, contributors,
+current and previous score, condition and trend, and the score is added to `quality_history`.
+
+The trend compares the latest score with the average of up to three earlier scores. A change of more
+than 5 points either way counts as **Improving** or **Deteriorating**; otherwise it is **Stable**.
+
+The backend re-scores every saved analysis from its detections, so saved scores always follow
+`scoring.py`, even if a client sends something else.
+
+## Accounts
+
+Email + password. Passwords are stored as salted PBKDF2-SHA256 hashes; signing in returns a signed
+token that the frontend sends with each request. **The first account registered becomes admin.**
+Other tools (run inside `backend/`):
+
+```bash
+python db.py make-admin someone@example.com
+python db.py reset-password someone@example.com NewPassword123
+```
+
+Reports saved by signed-in users are private unless "Share publicly" is ticked; anonymous reports
+from the public report form are always public and unrated (no model run).
 
 ## Run it
 
-### 1. Database (Supabase)
-In the Supabase SQL editor, run these files in order:
-1. `supabase_setup.sql`
-2. `roadwatch_per_road_migration.sql`
-3. `roadwatch_v2_migration.sql`
-4. *(optional)* `optional_report_privacy.sql`
-
-To make yourself an admin:
-```sql
-UPDATE public.profiles SET role = 'admin'
-WHERE id = (SELECT id FROM auth.users WHERE email = 'you@example.com');
-```
-
-### 2. Backend
+### 1. Backend
 ```bash
 cd backend
 python -m venv .venv && .venv\Scripts\activate      # Windows  (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements.txt
-python app.py                                       # http://localhost:8000
-python -m pytest -q                                 # scoring tests (needs: pip install pytest)
+python app.py                                       # open http://localhost:8000/docs
+python -m pytest -q                                 # scoring + API tests (needs: pip install pytest)
 ```
 
 Optional environment variables:
@@ -120,15 +136,13 @@ Optional environment variables:
 | `ROADWATCH_CONF` | 0.25 | Confidence threshold |
 | `ROADWATCH_IOU` | 0.5 | NMS IoU |
 | `ROADWATCH_MODEL` | `best.pt` | Model weights file |
+| `ROADWATCH_DB` | `backend/roadwatch.db` | Database file |
+| `ROADWATCH_UPLOADS` | `backend/uploads` | Photo folder |
+| `ROADWATCH_SECRET` | auto-generated | Key used to sign login tokens |
 
-### 3. Frontend
-Create `frontend/.env.local`:
-```
-VITE_API_BASE_URL=http://localhost:8000
-VITE_SUPABASE_URL=https://<your-project>.supabase.co
-VITE_SUPABASE_ANON_KEY=<your anon key>
-```
-Then run:
+### 2. Frontend
+The frontend talks to `http://localhost:8000` by default. To use another address, create
+`frontend/.env.local` with `VITE_API_BASE_URL=http://...`. Then run:
 ```bash
 cd frontend
 npm install
@@ -155,17 +169,34 @@ npm run dev
 
 `GET /` is a health check and lists the model's classes and the current thresholds.
 
+Database endpoints (all JSON; send `Authorization: Bearer <token>` when signed in):
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/auth/register`, `/api/auth/login` | Create account / sign in → `{token, user}` |
+| GET, PATCH | `/api/auth/me` | Current user (+ report counts) / change name |
+| POST | `/api/auth/password` | Change password |
+| GET | `/api/reports` | List reports. Filters: `quality_category`, `damage_type`, `road_area_id`, `search`, `mine`, `has_location`, `sort`, `order`, `page`, `limit` |
+| POST | `/api/reports` | Save a report: multipart with `data` (JSON) and optional `image` |
+| GET, PATCH, DELETE | `/api/reports/{id}` | One report / change status or visibility / delete (owner or admin) |
+| GET | `/api/detections` | Detected defects (`damage_type`, `severity`) |
+| GET | `/api/road-areas` | Road patches (`with_reports=1`) |
+| GET | `/api/road-areas/{id}` | One patch with its full score history |
+| GET | `/api/users` | All accounts (admin only) |
+
 ## Project structure
 
 ```
-backend/   app.py (FastAPI), scoring.py (RCI), test_scoring.py, best.pt
+backend/   app.py (FastAPI + model), scoring.py (RCI), api.py (REST API), db.py (SQLite),
+           test_scoring.py, test_api.py, best.pt
 frontend/  React + Vite + Tailwind; pages/ (Upload, RoadHistory, DeteriorationTracking,
-           RoadMap, Reports, Admin …), services/api.js (backend + Supabase calls)
-*.sql      Supabase schema and migrations
+           RoadMap, Reports, Admin …), services/api.js (all backend calls)
+supabase_legacy/  the old Supabase schema (no longer used; kept for reference)
 ```
 
 ## Known limitations
 
 - Each image is judged on its own. Bounding-box area is only an approximation of the damaged area, especially for long, thin cracks; a segmentation model would measure it more accurately.
-- Images are stored in a public bucket. A report marked "private" hides the record, but anyone who has the image URL can still open the photo.
-- Reports saved before RCI-v2 keep the scores from the old formula (`scoring_version = 'PCI-v1.0'`).
+- Photos are served from `/uploads/` without a login check. A report marked "private" hides the record, but anyone who has the exact image URL can still open the photo.
+- SQLite suits a single server and a demo. For many simultaneous users, the same tables can move to PostgreSQL (with PostGIS for map queries).
+- There are no password-reset emails; an admin resets passwords from the command line.

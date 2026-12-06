@@ -21,7 +21,7 @@ export const MEDIA = {
   // Stored in frontend/public so the home page never depends on an outside server.
   hero: "/hero-road-2560.jpg",
   heroSmall: "/hero-road-1280.jpg",
-  analysis: "https://media.base44.com/images/public/6ac642d1902df59a2cd48236/bcad63720_generated_image.png",
+  analysis: "/analysis-section.svg",   // original technical illustration, stored in frontend/public
   report: "https://media.base44.com/images/public/6ac642d1902df59a2cd48236/57b08c760_generated_image.png",
 };
 
@@ -88,10 +88,10 @@ export const FOUR_STEPS = [
 ];
 
 export const ANALYSIS_FEATURES = [
-  { title: "Easy to Check", text: "Start with an image from the road.", Icon: Camera },
-  { title: "Different Types", text: "Find potholes and different kinds of cracks.", Icon: Layers },
-  { title: "Clear Results", text: "See what was detected in the image.", Icon: ScanSearch },
-  { title: "Keep the Record", text: "Save the result for future reference.", Icon: Archive },
+  { title: "Effortless inspection", text: "One road photograph is all it takes. No specialist equipment required.", Icon: Camera },
+  { title: "Multi-class detection", text: "Distinguishes potholes from longitudinal, transverse and alligator cracking.", Icon: Layers },
+  { title: "Transparent results", text: "Each defect is outlined on the image with its severity and the model's confidence.", Icon: ScanSearch },
+  { title: "Historical record", text: "Reports are geotagged and archived, so deterioration can be tracked over time.", Icon: Archive },
 ];
 
 export const FAQ_ITEMS = [

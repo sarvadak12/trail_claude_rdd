@@ -39,12 +39,12 @@ export default function AnalysisSection() {
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 rounded-b-[28px] bg-card p-8 sm:p-14 lg:rounded-b-none lg:rounded-r-[28px]"
           >
-            <p className="text-sm font-semibold">Road analysis</p>
+            <p className="text-sm font-semibold">Road condition analysis</p>
             <h2 className="mt-6 text-5xl font-medium tracking-[-.04em] sm:text-6xl">
-              Yes, you can take a closer look.
+              Inspect every road, defect by defect.
             </h2>
             <p className="mt-6 max-w-lg section-subtitle leading-relaxed text-muted-foreground">
-              Upload a road image and RoadWatch will check it for visible damage.
+              Upload a single photograph and RoadWatch pinpoints potholes and cracks, grades their severity and scores the condition of the road.
             </p>
 
             <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2">

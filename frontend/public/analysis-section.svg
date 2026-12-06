@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 910" role="img" aria-label="Technical drawing of a pavement section with a pothole and cracking marked by detection boxes">
+<defs>
+ <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#264a38" stroke-opacity=".07" stroke-width="1"/></pattern>
+ <pattern id="asph" width="7" height="7" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#3d4842"/><circle cx="2" cy="3" r=".9" fill="#8d968f"/></pattern>
+ <pattern id="stip" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#e9e1c4"/><circle cx="3" cy="3" r="1.5" fill="#264a38" fill-opacity=".55"/><circle cx="8" cy="8" r="1.1" fill="#264a38" fill-opacity=".4"/></pattern>
+ <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ece5cc"/><line x1="0" y1="0" x2="0" y2="8" stroke="#264a38" stroke-opacity=".45" stroke-width="1.3"/></pattern>
+ <pattern id="soil" width="16" height="12" patternUnits="userSpaceOnUse"><rect width="16" height="12" fill="#e2d6b2"/><path d="M2 9c2-3 4-3 6 0M10 5c2-2 3-2 5 0" fill="none" stroke="#264a38" stroke-opacity=".35" stroke-width="1"/></pattern>
+ <pattern id="top" width="9" height="9" patternUnits="userSpaceOnUse"><rect width="9" height="9" fill="#d7d9d2"/><circle cx="4" cy="4" r=".7" fill="#264a38" fill-opacity=".25"/></pattern>
+ <radialGradient id="pit" cx="50%" cy="40%" r="65%"><stop offset="0" stop-color="#1f2723"/><stop offset=".75" stop-color="#33403a"/><stop offset="1" stop-color="#55615a"/></radialGradient>
+</defs>
+<rect width="800" height="910" fill="#f3ead0"/><rect width="800" height="910" fill="url(#grid)"/>
+<g stroke="#264a38" stroke-linejoin="round" stroke-linecap="round">
+<polygon points="231.0,345.0 543.0,525.0 543.0,547.0 231.0,367.0" fill="url(#asph)" stroke-width="1.4"/>
+<polygon points="543.0,525.0 742.0,410.0 742.0,432.0 543.0,547.0" fill="url(#asph)" stroke-width="1.4"/>
+<polygon points="231.0,367.0 543.0,547.0 543.0,583.0 231.0,403.0" fill="url(#stip)" stroke-width="1.4"/>
+<polygon points="543.0,547.0 742.0,432.0 742.0,468.0 543.0,583.0" fill="url(#stip)" stroke-width="1.4"/>
+<polygon points="231.0,403.0 543.0,583.0 543.0,621.0 231.0,441.0" fill="url(#hatch)" stroke-width="1.4"/>
+<polygon points="543.0,583.0 742.0,468.0 742.0,506.0 543.0,621.0" fill="url(#hatch)" stroke-width="1.4"/>
+<polygon points="231.0,441.0 543.0,621.0 543.0,665.0 231.0,485.0" fill="url(#soil)" stroke-width="1.4"/>
+<polygon points="543.0,621.0 742.0,506.0 742.0,550.0 543.0,665.0" fill="url(#soil)" stroke-width="1.4"/>
+<polygon points="543.0,525.0 742.0,410.0 742.0,550.0 543.0,665.0" fill="#264a38" fill-opacity=".08" stroke="none"/>
+<polygon points="430.0,230.0 742.0,410.0 543.0,525.0 231.0,345.0" fill="url(#top)" stroke-width="2"/>
+<line x1="414.1" y1="239.2" x2="726.1" y2="419.2" stroke="#fbf7ea" stroke-width="3"/>
+<line x1="246.9" y1="335.8" x2="558.9" y2="515.8" stroke="#fbf7ea" stroke-width="3"/>
+<line x1="330.5" y1="287.5" x2="642.5" y2="467.5" stroke="#e8b931" stroke-opacity=".55" stroke-width="2.4" stroke-dasharray="22 16"/>
+<polyline points="430.0,230.0 231.0,345.0 231.0,485.0 543.0,665.0 742.0,550.0 742.0,410.0 430.0,230.0" fill="none" stroke-width="2.2"/>
+<line x1="543.0" y1="525.0" x2="543.0" y2="665.0" stroke-width="2"/>
+<path d="M435.6 366.8 L432.8 372.4 L431.6 378.3 L422.8 382.6 L413.7 386.3 L405.0 390.7 L394.2 395.1 L380.3 395.3 L366.8 394.4 L356.4 389.9 L343.9 388.0 L336.8 383.0 L331.1 377.8 L327.8 372.4 L325.3 366.8 L319.4 360.3 L325.0 354.4 L332.5 349.0 L342.2 344.5 L356.5 343.8 L367.9 341.4 L380.3 339.2 L393.8 339.4 L407.1 340.9 L419.0 344.2 L422.3 351.2 L433.6 354.9 L438.6 360.6 Z" fill="url(#pit)" stroke-width="1.8"/>
+<path d="M330.3 370.8q50 22 100 0" fill="none" stroke="#8d968f" stroke-width="1.2" stroke-opacity=".8"/>
+<circle cx="310.3" cy="374.8" r="3" fill="#55615a" stroke="none"/>
+<circle cx="444.3" cy="360.8" r="2.5" fill="#55615a" stroke="none"/>
+<circle cx="332.3" cy="340.8" r="2" fill="#55615a" stroke="none"/>
+<circle cx="420.3" cy="392.8" r="2.6" fill="#55615a" stroke="none"/>
+<circle cx="452.3" cy="380.8" r="1.8" fill="#55615a" stroke="none"/>
+<path d="M322.1 356.9l-16.9 -6.0l-9.2 -6.0" fill="none" stroke-width="1.3"/>
+<path d="M359.1 339.5l-6.4 -12.7l2.1 -7.9" fill="none" stroke-width="1.3"/>
+<path d="M434.0 352.3l19.9 -2.1l14.0 -0.2" fill="none" stroke-width="1.3"/>
+<path d="M438.6 376.7l17.4 1.8l9.2 6.0" fill="none" stroke-width="1.3"/>
+<line x1="566.7" y1="363.0" x2="579.1" y2="372.7" stroke-width="1.3"/>
+<line x1="566.7" y1="363.0" x2="544.7" y2="371.4" stroke-width="1.3"/>
+<line x1="544.7" y1="371.4" x2="561.9" y2="383.2" stroke-width="1.3"/>
+<line x1="544.7" y1="371.4" x2="526.4" y2="382.5" stroke-width="1.3"/>
+<line x1="526.4" y1="382.5" x2="544.4" y2="393.0" stroke-width="1.3"/>
+<line x1="604.2" y1="358.2" x2="620.1" y2="370.2" stroke-width="1.3"/>
+<line x1="604.2" y1="358.2" x2="579.1" y2="372.7" stroke-width="1.3"/>
+<line x1="579.1" y1="372.7" x2="602.8" y2="381.6" stroke-width="1.3"/>
+<line x1="579.1" y1="372.7" x2="561.9" y2="383.2" stroke-width="1.3"/>
+<line x1="561.9" y1="383.2" x2="581.6" y2="395.4" stroke-width="1.3"/>
+<line x1="561.9" y1="383.2" x2="544.4" y2="393.0" stroke-width="1.3"/>
+<line x1="544.4" y1="393.0" x2="562.3" y2="405.3" stroke-width="1.3"/>
+<line x1="544.4" y1="393.0" x2="529.6" y2="403.1" stroke-width="1.3"/>
+<line x1="529.6" y1="403.1" x2="547.9" y2="413.6" stroke-width="1.3"/>
+<line x1="620.1" y1="370.2" x2="636.4" y2="381.3" stroke-width="1.3"/>
+<line x1="620.1" y1="370.2" x2="602.8" y2="381.6" stroke-width="1.3"/>
+<line x1="602.8" y1="381.6" x2="623.0" y2="394.6" stroke-width="1.3"/>
+<line x1="602.8" y1="381.6" x2="581.6" y2="395.4" stroke-width="1.3"/>
+<line x1="581.6" y1="395.4" x2="599.7" y2="403.9" stroke-width="1.3"/>
+<line x1="581.6" y1="395.4" x2="562.3" y2="405.3" stroke-width="1.3"/>
+<line x1="562.3" y1="405.3" x2="580.2" y2="415.7" stroke-width="1.3"/>
+<line x1="562.3" y1="405.3" x2="547.9" y2="413.6" stroke-width="1.3"/>
+<line x1="547.9" y1="413.6" x2="560.1" y2="428.1" stroke-width="1.3"/>
+<line x1="636.4" y1="381.3" x2="623.0" y2="394.6" stroke-width="1.3"/>
+<line x1="623.0" y1="394.6" x2="641.8" y2="407.7" stroke-width="1.3"/>
+<line x1="623.0" y1="394.6" x2="599.7" y2="403.9" stroke-width="1.3"/>
+<line x1="599.7" y1="403.9" x2="617.0" y2="414.7" stroke-width="1.3"/>
+<line x1="599.7" y1="403.9" x2="580.2" y2="415.7" stroke-width="1.3"/>
+<line x1="580.2" y1="415.7" x2="605.6" y2="428.6" stroke-width="1.3"/>
+<line x1="580.2" y1="415.7" x2="560.1" y2="428.1" stroke-width="1.3"/>
+<line x1="641.8" y1="407.7" x2="617.0" y2="414.7" stroke-width="1.3"/>
+<line x1="617.0" y1="414.7" x2="605.6" y2="428.6" stroke-width="1.3"/>
+<polyline points="427.6,274.6 442.0,284.3 455.7,294.4 476.5,300.4 493.1,308.8 506.2,319.3 524.9,326.5 538.0,336.9 547.8,349.3" fill="none" stroke-width="1.4"/>
+</g>
+<path d="M312 323H296V339" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><path d="M448 323H464V339" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><path d="M312 409H296V393" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><path d="M448 409H464V393" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><rect x="296" y="323" width="168" height="86" fill="#d9541e" fill-opacity=".06" stroke="#d9541e" stroke-opacity=".45" stroke-width="1" stroke-dasharray="4 5"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15"><rect x="296" y="293" width="169" height="24" rx="3" fill="#d9541e"/><text x="304" y="310" fill="#fff">D40 pothole  0.87</text></g>
+<path d="M525 348H509V364" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><path d="M641 348H657V364" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><path d="M525 442H509V426" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><path d="M641 442H657V426" fill="none" stroke="#d9541e" stroke-width="2.6" stroke-linecap="round"/><rect x="509" y="348" width="148" height="94" fill="#d9541e" fill-opacity=".06" stroke="#d9541e" stroke-opacity=".45" stroke-width="1" stroke-dasharray="4 5"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15"><rect x="509" y="318" width="187" height="24" rx="3" fill="#d9541e"/><text x="517" y="335" fill="#fff">D20 alligator  0.74</text></g>
+<g font-family="'DM Sans', ui-sans-serif, system-ui, sans-serif" font-size="19" fill="#264a38">
+<path d="M268.4 377.6L224.4 386.6H46" fill="none" stroke="#264a38" stroke-width="1.2"/><circle cx="268.4" cy="377.6" r="2.6" fill="#264a38"/>
+<text x="46" y="379.6">Surface course</text>
+<path d="M268.4 406.6L224.4 429.6H46" fill="none" stroke="#264a38" stroke-width="1.2"/><circle cx="268.4" cy="406.6" r="2.6" fill="#264a38"/>
+<text x="46" y="422.6">Base course</text>
+<path d="M268.4 443.6L224.4 480.6H46" fill="none" stroke="#264a38" stroke-width="1.2"/><circle cx="268.4" cy="443.6" r="2.6" fill="#264a38"/>
+<text x="46" y="473.6">Sub-base</text>
+<path d="M268.4 484.6L224.4 535.6H46" fill="none" stroke="#264a38" stroke-width="1.2"/><circle cx="268.4" cy="484.6" r="2.6" fill="#264a38"/>
+<text x="46" y="528.6">Subgrade</text>
+</g>
+</svg>

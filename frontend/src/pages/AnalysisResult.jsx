@@ -90,7 +90,7 @@ function ResultView({ session }) {
       </header>
 
       {/* output image | score meter + location */}
-      <div className="mt-8 grid items-stretch gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
+      <div className="mt-8 grid items-stretch gap-6 lg:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)]">
         <div className="rounded-[28px] border border-white/60 bg-card/80 p-5 shadow-sm backdrop-blur-md sm:p-6">
           <AnnotatedImage
             src={imageUrl}

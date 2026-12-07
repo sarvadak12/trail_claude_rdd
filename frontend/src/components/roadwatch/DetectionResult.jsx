@@ -31,55 +31,85 @@ function SeverityRow({ severity_summary = {} }) {
 function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiveChange = null }) {
   const rows = Array.isArray(breakdown?.detections) ? breakdown.detections : [];
   if (!rows.length) return null;
+  const lost = [...rows].sort((x, y) => (y.applied_deduct ?? 0) - (x.applied_deduct ?? 0));
+  const fmt = (n) => Number(n ?? 0).toFixed(1).replace(/\.0$/, "");
+  const pointProps = (r) => ({
+    onMouseEnter: onActiveChange ? () => onActiveChange(r.index) : undefined,
+    onMouseLeave: onActiveChange ? () => onActiveChange(null) : undefined,
+  });
+
   return (
     <div className="mt-8 rounded-[20px] border border-border/60 bg-muted/40 p-5">
-      <p className="text-sm font-semibold">How this score was calculated</p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Each defect removes <span className="font-mono">40 × type weight × size factor × confidence</span> points.
-        The largest counts fully, the next ×0.7, then ×0.49 … so many small cracks never outweigh one big pothole.
-        {version ? ` (${version})` : ""}
-      </p>
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="text-muted-foreground">
-            <tr>
-              <th className="py-1 pr-3 font-medium">Defect</th>
-              <th className="py-1 pr-3 font-medium">Size</th>
-              <th className="py-1 pr-3 font-medium">Severity</th>
-              <th className="py-1 pr-3 font-medium text-right">Weight</th>
-              <th className="py-1 pr-3 font-medium text-right">Size factor</th>
-              <th className="py-1 pr-3 font-medium text-right">Conf.</th>
-              <th className="py-1 pr-3 font-medium text-right">Deduct</th>
-              <th className="py-1 font-medium text-right">Applied</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr
-                key={r.index}
-                onMouseEnter={onActiveChange ? () => onActiveChange(r.index) : undefined}
-                onMouseLeave={onActiveChange ? () => onActiveChange(null) : undefined}
-                className={`border-t border-border/50 transition-colors duration-200 ${activeIndex === r.index ? "bg-accent" : ""}`}
-              >
-                <td className="py-1.5 pr-3 capitalize">{damageLabel(r.class_name)}</td>
-                <td className="py-1.5 pr-3 capitalize">{r.size} ({(r.affected_area_ratio * 100).toFixed(1)}%)</td>
-                <td className="py-1.5 pr-3 capitalize" style={{ color: SEV_COLORS[r.severity] }}>{r.severity}</td>
-                <td className="py-1.5 pr-3 text-right">{r.type_weight}</td>
-                <td className="py-1.5 pr-3 text-right">{r.size_factor}</td>
-                <td className="py-1.5 pr-3 text-right">{Math.round(r.confidence * 100)}%</td>
-                <td className="py-1.5 pr-3 text-right">{r.deduct}</td>
-                <td className="py-1.5 text-right">−{r.applied_deduct} <span className="text-muted-foreground">(×{r.rank_weight})</span></td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="border-t border-border font-semibold">
-              <td className="py-1.5" colSpan={7}>Score = 100 − {breakdown.total_deduct}</td>
-              <td className="py-1.5 text-right">{score}</td>
-            </tr>
-          </tfoot>
-        </table>
+      <p className="text-sm font-semibold">Where the points went</p>
+      <p className="mt-1 text-xs text-muted-foreground">Every road starts at 100. Each defect takes points away; bigger, worse damage takes more.</p>
+
+      {/* one bar of 100 points: what is left, then what each defect took */}
+      <div className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-background" aria-hidden="true">
+        <span className="h-full bg-primary/80" style={{ width: `${Math.max(0, Math.min(100, score ?? 0))}%` }} />
+        {lost.map((r) => (
+          <span
+            key={r.index}
+            className="h-full border-l border-background transition-opacity"
+            style={{ width: `${r.applied_deduct}%`, background: SEV_COLORS[r.severity] ?? "#94a3b8", opacity: activeIndex == null || activeIndex === r.index ? 1 : 0.35 }}
+          />
+        ))}
       </div>
+
+      <ul className="mt-4 divide-y divide-border/50 text-sm">
+        {lost.map((r) => (
+          <li
+            key={r.index}
+            {...pointProps(r)}
+            className={`flex items-center justify-between gap-4 rounded-[10px] px-2 py-2 transition-colors ${activeIndex === r.index ? "bg-accent" : ""}`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: SEV_COLORS[r.severity] ?? "#94a3b8" }} />
+              <span className="font-medium">{damageLabel(r.class_name)}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {r.size}, {Math.round(r.confidence * 100)}% sure
+              </span>
+            </span>
+            <span className="font-semibold tabular-nums">−{fmt(r.applied_deduct)}</span>
+          </li>
+        ))}
+        <li className="flex items-center justify-between px-2 pt-3 font-semibold">
+          <span>Road score</span>
+          <span className="tabular-nums">{fmt(score)} / 100</span>
+        </li>
+      </ul>
+
+      {/* the full working, for anyone who wants to check the maths */}
+      <details className="group mt-3">
+        <summary className="cursor-pointer select-none px-2 text-xs font-semibold text-primary">Show the formula</summary>
+        <p className="mt-2 px-2 text-xs text-muted-foreground">
+          Points lost = 40 × type weight × size factor × confidence. The biggest loss counts fully, the next ×0.7, then ×0.49,
+          so many small cracks never outweigh one big pothole.{version ? ` (${version})` : ""}
+        </p>
+        <div className="mt-2 overflow-x-auto px-2">
+          <table className="w-full text-left text-xs">
+            <thead className="text-muted-foreground">
+              <tr>
+                <th className="py-1 pr-3 font-medium">Defect</th>
+                <th className="py-1 pr-3 font-medium text-right">Weight</th>
+                <th className="py-1 pr-3 font-medium text-right">Size ({"%"} of photo)</th>
+                <th className="py-1 pr-3 font-medium text-right">Confidence</th>
+                <th className="py-1 font-medium text-right">Points lost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.index} className="border-t border-border/50">
+                  <td className="py-1.5 pr-3">{damageLabel(r.class_name)}</td>
+                  <td className="py-1.5 pr-3 text-right">{r.type_weight}</td>
+                  <td className="py-1.5 pr-3 text-right">{r.size_factor} ({(r.affected_area_ratio * 100).toFixed(1)}%)</td>
+                  <td className="py-1.5 pr-3 text-right">{Math.round(r.confidence * 100)}%</td>
+                  <td className="py-1.5 text-right">{r.deduct} × {r.rank_weight} = {r.applied_deduct}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   );
 }
@@ -294,7 +324,7 @@ export default function DetectionResult({
       <div className="mt-8 rounded-[20px] border border-border/60 bg-muted/40 p-5">
         <p className="flex items-center gap-2 text-sm font-semibold">
           <ListChecks className="h-4 w-4" aria-hidden="true" />
-          Recommendations
+          What to do
         </p>
         {recommendations.length ? (
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">

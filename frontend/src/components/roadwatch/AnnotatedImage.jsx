@@ -200,7 +200,6 @@ export function DamageTable({ detections = [], activeType = null, onActiveType =
           const best = count ? Math.max(...found.map((d) => d.confidence ?? 0)) : null;
           const worst = count ? found.reduce((w, d) => ((SEVERITY_RANK[d.severity] || 0) > (SEVERITY_RANK[w?.severity] || 0) ? d : w), found[0]) : null;
           const c = worst ? colorOf(worst) : "hsl(var(--muted-foreground))";
-          const numbers = detections.map((d, i) => (typeKey(d.type) === cls.key ? i + 1 : null)).filter(Boolean);
           return (
             <div
               key={cls.key}
@@ -217,7 +216,6 @@ export function DamageTable({ detections = [], activeType = null, onActiveType =
               <span role="cell" className="flex min-w-0 items-center gap-2.5">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: count ? c : "transparent", border: count ? "none" : "1.5px solid currentColor" }} />
                 <span className={`truncate ${count ? "font-semibold" : ""}`}>{cls.label}</span>
-                {numbers.length ? <span className="text-[11px] text-muted-foreground">#{numbers.join(", #")}</span> : null}
               </span>
               <span role="cell" className="w-12 text-right font-semibold tabular-nums">{count}</span>
               <span role="cell" className="w-12 text-right tabular-nums">{best != null ? `${Math.round(best * 100)}%` : "—"}</span>

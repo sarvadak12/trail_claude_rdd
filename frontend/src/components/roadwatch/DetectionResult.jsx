@@ -8,7 +8,7 @@ import {
 import DetectionImage from "@/components/roadwatch/DetectionImage";
 import DetectionList from "@/components/roadwatch/DetectionList";
 import ConditionMeter from "@/components/roadwatch/ConditionMeter";
-import { formatDateTime, formatNumber } from "@/lib/roadwatch";
+import { damageLabel, formatDateTime, formatNumber } from "@/lib/roadwatch";
 import { LOCATION_SOURCES, formatCoords } from "@/lib/geo";
 
 /* ── chart helpers (only rendered when detections exist) ──────────────── */
@@ -31,7 +31,6 @@ function SeverityRow({ severity_summary = {} }) {
 function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiveChange = null }) {
   const rows = Array.isArray(breakdown?.detections) ? breakdown.detections : [];
   if (!rows.length) return null;
-  const label = (v) => String(v ?? "").replace(/_/g, " ");
   return (
     <div className="mt-8 rounded-[20px] border border-border/60 bg-muted/40 p-5">
       <p className="text-sm font-semibold">How this score was calculated</p>
@@ -62,7 +61,7 @@ function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiv
                 onMouseLeave={onActiveChange ? () => onActiveChange(null) : undefined}
                 className={`border-t border-border/50 transition-colors duration-200 ${activeIndex === r.index ? "bg-accent" : ""}`}
               >
-                <td className="py-1.5 pr-3 capitalize">{label(r.class_name)}</td>
+                <td className="py-1.5 pr-3 capitalize">{damageLabel(r.class_name)}</td>
                 <td className="py-1.5 pr-3 capitalize">{r.size} ({(r.affected_area_ratio * 100).toFixed(1)}%)</td>
                 <td className="py-1.5 pr-3 capitalize" style={{ color: SEV_COLORS[r.severity] }}>{r.severity}</td>
                 <td className="py-1.5 pr-3 text-right">{r.type_weight}</td>

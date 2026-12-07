@@ -10,7 +10,7 @@ const CLASSES = [
   { key: "alligator_crack", code: "D20", label: "Alligator crack" },
   { key: "transverse_crack", code: "D10", label: "Transverse crack" },
   { key: "longitudinal_crack", code: "D00", label: "Longitudinal crack" },
-  { key: "other_corruption", code: "D44", label: "Other damage" },
+  { key: "other_corruption", code: "D44", label: "Other corruption" },
 ];
 const SEVERITY_RANK = { high: 3, medium: 2, low: 1 };
 /** "D40_pothole" -> "pothole" (same rule as backend/scoring.py canonical()). */
@@ -217,7 +217,6 @@ export function DamageTable({ detections = [], activeType = null, onActiveType =
               <span role="cell" className="flex min-w-0 items-center gap-2.5">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: count ? c : "transparent", border: count ? "none" : "1.5px solid currentColor" }} />
                 <span className={`truncate ${count ? "font-semibold" : ""}`}>{cls.label}</span>
-                <span className="text-[11px] text-muted-foreground">{cls.code}</span>
                 {numbers.length ? <span className="text-[11px] text-muted-foreground">#{numbers.join(", #")}</span> : null}
               </span>
               <span role="cell" className="w-12 text-right font-semibold tabular-nums">{count}</span>

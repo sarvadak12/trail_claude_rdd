@@ -68,9 +68,11 @@ const ALIAS_LOOKUP = Object.entries(DAMAGE_ALIASES).reduce((accumulator, [key, a
 }, {});
 
 export function normalizeDamageKey(value) {
-  const key = slug(value);
+  // Model class names carry an RDD2022 code prefix ("D44_other_corruption"); drop it.
+  const key = slug(value).replace(/^d\d+_/, "");
   if (!key) return null;
   if (ALIAS_LOOKUP[key]) return ALIAS_LOOKUP[key];
+  if (key.includes("corruption") || key === "other" || key.startsWith("other_")) return "other_corruption";
   if (key.includes("alligator") || key.includes("crocodile") || key.includes("fatigue")) return "alligator_crack";
   if (key.includes("pothole") || key.includes("pot_hole")) return "pothole";
   if (key.includes("longitudinal") || key.includes("linear_crack") || key.includes("line_crack")) {

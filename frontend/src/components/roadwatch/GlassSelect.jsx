@@ -22,6 +22,8 @@ export default function GlassSelect({
   placeholder = "Select…",
   "aria-label": ariaLabel,
   className = "",
+  glass = false,          // frosted-glass option list (Reports page)
+  triggerClassName,       // replaces the trigger's look, to match a page's existing fields
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0, width: 0, maxH: 320, up: false });
@@ -117,20 +119,29 @@ export default function GlassSelect({
               ? { bottom: window.innerHeight - pos.top }
               : { top: pos.top }),
             zIndex: 9999,
-            /* Solid dark panel: stays readable over the light page below the hero */
-            background: "hsl(151, 32%, 12%)",
+            /* Frosted glass: a dark green tint keeps white text readable even over the
+               light page below the hero; the blur does the rest. */
+            ...(glass
+              ? {
+                  background: "linear-gradient(160deg, hsla(151, 30%, 18%, .62), hsla(151, 32%, 10%, .72))",
+                  backdropFilter: "blur(22px) saturate(160%)",
+                  WebkitBackdropFilter: "blur(22px) saturate(160%)",
+                }
+              : { background: "hsl(151, 32%, 12%)" }),
           }}
-          className={[
-            "overflow-y-auto overscroll-contain rounded-2xl py-1.5",
-            "border border-white/20",
-            "shadow-[0_8px_32px_rgba(0,0,0,.55),inset_0_0_0_1px_rgba(255,255,255,.08)]",
-          ].join(" ")}
+          className={(glass
+            ? ["overflow-y-auto overscroll-contain rounded-2xl p-1.5", "border border-white/20",
+               "shadow-[0_18px_48px_-12px_rgba(0,0,0,.6),inset_0_1px_0_rgba(255,255,255,.18)]"]
+            : ["overflow-y-auto overscroll-contain rounded-2xl py-1.5", "border border-white/20",
+               "shadow-[0_8px_32px_rgba(0,0,0,.55),inset_0_0_0_1px_rgba(255,255,255,.08)]"]
+          ).join(" ")}
         >
           {all.map((opt) => (
             <GlassOption
               key={opt.value === "" ? "__all__" : opt.value}
               label={opt.label}
               isSelected={opt.value === value}
+              glass={glass}
               onClick={() => { onChange(opt.value); setOpen(false); btnRef.current?.focus(); }}
             />
           ))}
@@ -150,7 +161,7 @@ export default function GlassSelect({
         aria-label={ariaLabel}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={handleKeyDown}
-        className={[
+        className={triggerClassName ? `flex w-full items-center justify-between gap-2 ${triggerClassName}` : [
           "flex w-full items-center justify-between gap-2",
           "rounded-full border border-white/25 bg-white/10 backdrop-blur-md",
           "px-5 py-3 text-sm text-white",
@@ -160,7 +171,7 @@ export default function GlassSelect({
           open ? "border-white/40 bg-white/15 ring-2 ring-white/30" : "",
         ].join(" ")}
       >
-        <span className={value ? "text-white" : "text-white/60"}>{displayLabel}</span>
+        <span className={value || triggerClassName ? "text-white" : "text-white/60"}>{displayLabel}</span>
         <ChevronDown
           className={`h-4 w-4 flex-shrink-0 text-white/60 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
           aria-hidden="true"
@@ -172,7 +183,7 @@ export default function GlassSelect({
   );
 }
 
-function GlassOption({ label, isSelected, onClick }) {
+function GlassOption({ label, isSelected, onClick, glass }) {
   return (
     <li
       role="option"
@@ -181,11 +192,11 @@ function GlassOption({ label, isSelected, onClick }) {
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onClick()}
       tabIndex={0}
       className={[
-        "flex cursor-pointer items-center justify-between px-5 py-2.5 text-sm",
-        "transition-colors duration-150 outline-none",
+        "flex cursor-pointer items-center justify-between text-sm transition-colors duration-150 outline-none",
+        glass ? "rounded-xl px-4 py-2.5" : "px-5 py-2.5",
         isSelected
-          ? "bg-white/15 text-white font-medium"
-          : "text-white/80 hover:bg-white/10 hover:text-white focus:bg-white/10",
+          ? (glass ? "bg-white/20 text-white font-medium shadow-[inset_0_1px_0_rgba(255,255,255,.15)]" : "bg-white/15 text-white font-medium")
+          : (glass ? "text-white/85 hover:bg-white/10 hover:text-white focus:bg-white/10" : "text-white/80 hover:bg-white/10 hover:text-white focus:bg-white/10"),
       ].join(" ")}
     >
       {label}

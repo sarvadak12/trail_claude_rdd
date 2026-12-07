@@ -6,6 +6,7 @@ import Footer from "@/components/roadwatch/Footer";
 import RoadPulseLine from "@/components/roadwatch/RoadPulseLine";
 import ReportCard from "@/components/roadwatch/ReportCard";
 import StateBlock from "@/components/roadwatch/StateBlock";
+import GlassSelect from "@/components/roadwatch/GlassSelect";
 import useApi from "@/hooks/useApi";
 import { getRoadReports } from "@/services/api";
 import { DAMAGE_TYPES, formatNumber } from "@/lib/roadwatch";
@@ -155,43 +156,35 @@ function ReportsHero({
             />
           </label>
 
-          <select
+          <GlassSelect
+            glass
+            triggerClassName={`${SELECT} text-left`}
             aria-label="Filter by damage type"
             value={damageType}
-            onChange={(e) => changeFilter(setDamageType)(e.target.value)}
-            className={SELECT}
-          >
-            <option value="" className="bg-[hsl(151_32%_14%)]">All damage types</option>
-            {DAMAGE_TYPES.map((t) => (
-              <option key={t.value} value={t.value} className="bg-[hsl(151_32%_14%)]">
-                {t.label}
-              </option>
-            ))}
-          </select>
+            onChange={changeFilter(setDamageType)}
+            placeholder="All damage types"
+            options={DAMAGE_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+          />
 
-          <select
+          <GlassSelect
+            glass
+            triggerClassName={`${SELECT} text-left`}
             aria-label="Filter by road condition"
             value={statusFilter}
-            onChange={(e) => changeFilter(setStatusFilter)(e.target.value)}
-            className={SELECT}
-          >
-            <option value="" className="bg-[hsl(151_32%_14%)]">All conditions</option>
-            {QUALITY_FILTERS.map((q) => (
-              <option key={q.value} value={q.value} className="bg-[hsl(151_32%_14%)]">
-                {q.label}
-              </option>
-            ))}
-          </select>
+            onChange={changeFilter(setStatusFilter)}
+            placeholder="All conditions"
+            options={QUALITY_FILTERS}
+          />
 
-          <select
+          <GlassSelect
+            glass
+            triggerClassName={`${SELECT} text-left`}
             aria-label="Sort reports"
-            value={sort}
-            onChange={(e) => changeFilter(setSort)(e.target.value)}
-            className={SELECT}
-          >
-            <option value="-created_at" className="bg-[hsl(151_32%_14%)]">Newest first</option>
-            <option value="created_at"  className="bg-[hsl(151_32%_14%)]">Oldest first</option>
-          </select>
+            value={sort === "-created_at" ? "" : sort}
+            onChange={(v) => changeFilter(setSort)(v || "-created_at")}
+            placeholder="Newest first"
+            options={[{ value: "created_at", label: "Oldest first" }]}
+          />
         </motion.div>
 
         {/* report count */}

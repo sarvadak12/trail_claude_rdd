@@ -8,7 +8,7 @@ import RoadScanAnimation from "@/components/roadwatch/RoadScanAnimation";
 import LocationPanel from "@/components/roadwatch/LocationPanel";
 import { analyzeRoadImage } from "@/services/api";
 import { setAnalysisSession } from "@/lib/analysisSession";
-import { geocodeAddress, lookupArea, readExifGps, validateCoords } from "@/lib/geo";
+import { geocodeAddress, lookupArea, readExifGps, requestCurrentPosition, validateCoords } from "@/lib/geo";
 import { readStampedLocation } from "@/lib/ocrLocation";
 
 const MAX_BYTES = 12 * 1024 * 1024;
@@ -58,8 +58,8 @@ export default function Upload() {
   const [status, setStatus] = useState("idle"); // idle | analyzing | error  (a finished analysis opens the result page)
   const [error, setError] = useState(null);
 
-  // Location: the photo's GPS data, else the coordinates printed on the photo (OCR), else a typed address.
-  const [locStatus, setLocStatus] = useState("idle"); // idle | reading | ocr-reading | photo | ocr | manual
+  // Location: the photo's GPS data, else the coordinates printed on the photo (OCR), else this device's GPS, else a typed address.
+  const [locStatus, setLocStatus] = useState("idle"); // idle | reading | ocr-reading | gps-reading | photo | ocr | gps | manual
   const [locScan, setLocScan] = useState(false); // scan shown on the photo while its location is read
   const [address, setAddress] = useState("");
   const [addressSearch, setAddressSearch] = useState("idle"); // idle | searching | found | notfound | failed
@@ -84,7 +84,7 @@ export default function Upload() {
   const scanning = busy || locScan;
 
   const checked = validateCoords(coords.lat, coords.lng);
-  const source = { photo: "exif_gps", ocr: "photo_ocr" }[locStatus] || "manual_location";
+  const source = { photo: "exif_gps", ocr: "photo_ocr", gps: "browser_gps" }[locStatus] || "manual_location";
   const confirmedLoc = checked.ok ? { lat: checked.lat, lng: checked.lng, source, accuracy: coords.accuracy } : null;
   // A typed address is kept in full; otherwise "Area, City".
   const placeName =
@@ -128,7 +128,8 @@ export default function Upload() {
   // Decide the location for a new photo, while the scan runs over it (at least MIN_SCAN_MS):
   //   1. GPS data saved in the photo (EXIF)                 -> fills the boxes straight away
   //   2. coordinates printed on the photo, read with OCR    -> e.g. GPS Map Camera stamps
-  //   3. neither                                            -> ask for the address
+  //   3. this device's GPS (browser asks for permission)    -> where the phone/laptop is now
+  //   4. none of these                                      -> ask for the address
   const locate = async (next) => {
     clearLocation();
     setLocScan(true);
@@ -152,6 +153,15 @@ export default function Upload() {
       if (stamp?.lat != null) {
         fillFrom(next, stamp.lat, stamp.lng, null, "ocr", stamp);
         return;
+      }
+      setLocStatus("gps-reading");
+      try {
+        const here = await requestCurrentPosition({ timeout: 12000 });
+        if (fileRef.current !== next) return;
+        fillFrom(next, here.lat, here.lng, here.accuracy, "gps");
+        return;
+      } catch {
+        if (fileRef.current !== next) return; // permission denied, no GPS or timed out: ask for the address
       }
       setLocStatus("manual");
       if (stamp) {

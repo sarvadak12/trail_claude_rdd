@@ -5,7 +5,6 @@ import PageShell from "@/components/roadwatch/PageShell";
 import AnnotatedImage, { DamageTable } from "@/components/roadwatch/AnnotatedImage";
 import ConditionCard from "@/components/roadwatch/ConditionCard";
 import DetectionResult from "@/components/roadwatch/DetectionResult";
-import LocationPanel from "@/components/roadwatch/LocationPanel";
 import SaveReportPanel from "@/components/roadwatch/SaveReportPanel";
 import DownloadReportButton from "@/components/roadwatch/DownloadReportButton";
 import { useAuth } from "@/lib/AuthContext";
@@ -16,7 +15,7 @@ import { clearAnalysisSession, getAnalysisSession } from "@/lib/analysisSession"
 
 const IDLE_SAVE = { status: "idle", error: null, report: null };
 
-/** Result of one analysis: output image, score meter and location on top; the analysis tables below. */
+/** Result of one analysis: output image beside the score meter and damage table; the detailed analysis below. */
 export default function AnalysisResult() {
   const session = getAnalysisSession();
   if (!session) return <Navigate to="/upload" replace />;
@@ -24,7 +23,7 @@ export default function AnalysisResult() {
 }
 
 function ResultView({ session }) {
-  const { file, result, reportId, analyzedAt, coords, locStatus, area, city, address, placeName, confirmedLoc } = session;
+  const { file, result, reportId, analyzedAt, placeName, confirmedLoc } = session;
   const navigate = useNavigate();
   const { isAuthenticated, isLoadingAuth } = useAuth();
   const { toast } = useToast();
@@ -106,18 +105,16 @@ function ResultView({ session }) {
         </div>
         <div className="space-y-6">
           {result.qualityScore != null ? <ConditionCard result={result} /> : null}
-          <LocationPanel locked status={locStatus} lat={coords.lat} lng={coords.lng} area={area} city={city} address={address} />
+          <section aria-labelledby="damage-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+            <h2 id="damage-heading" className="text-lg font-semibold tracking-tight">Damage found</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Point at a row to highlight it on the photo.</p>
+            <div className="mt-4">
+              <DamageTable detections={result.detections} activeType={activeType} onActiveType={setActiveType} />
+            </div>
+          </section>
         </div>
       </div>
 
-      {/* analysis tables */}
-      <section aria-labelledby="damage-heading" className="mt-6 rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-8">
-        <h2 id="damage-heading" className="text-lg font-semibold tracking-tight">Damage found</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Point at a row to highlight that damage on the photo.</p>
-        <div className="mt-4">
-          <DamageTable detections={result.detections} activeType={activeType} onActiveType={setActiveType} />
-        </div>
-      </section>
 
       <DetectionResult
         result={result}

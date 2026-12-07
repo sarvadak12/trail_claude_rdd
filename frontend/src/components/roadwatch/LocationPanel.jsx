@@ -10,7 +10,9 @@ const SOURCE_TEXT = {
   idle: { text: "Fills in automatically when you add a photo", dot: "hsl(var(--muted-foreground))" },
   reading: { text: "Checking the photo for GPS data…", busy: true },
   "ocr-reading": { text: "Not geotagged. Reading the coordinates printed on the photo…", busy: true },
+  "gps-reading": { text: "No location in the photo. Using this device's GPS (allow location access if asked)…", busy: true },
   photo: { text: "Location read from the photo's GPS data", dot: "#22c55e" },
+  gps: { text: "Location taken from this device's GPS", dot: "#22c55e" },
   ocr: { text: "Location read from the coordinates printed on the photo", dot: "#22c55e" },
   manual: { text: "No location found in this photo. Enter the address below.", dot: "#eab308" },
 };
@@ -25,6 +27,7 @@ const SEARCH_TEXT = {
 const LOCKED_SOURCE = {
   photo: "From the photo's GPS data",
   ocr: "From the coordinates printed on the photo",
+  gps: "From this device's GPS",
   manual: "From the address you entered",
 };
 

@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import db
+import deterioration
 from scoring import assess
 
 UPLOAD_DIR = os.getenv("ROADWATCH_UPLOADS", os.path.join(db.HERE, "uploads"))
@@ -225,6 +226,14 @@ async def report_vote(request: Request):
 
 
 @guarded
+async def deterioration_view(request: Request):
+    """Every road segment with its report history, trend and forecast (see deterioration.py)."""
+    viewer = current_user(request)
+    return ok({"segments": deterioration.segments(viewer, lambda p: absolute(request, p)),
+               "repair_line": deterioration.REPAIR_LINE})
+
+
+@guarded
 async def detections(request: Request):
     q = request.query_params
     return ok(db.list_detections(current_user(request),
@@ -270,6 +279,7 @@ routes = [
     Route("/reports/{report_id}", report_detail, methods=["GET", "PATCH", "DELETE"]),
     Route("/reports/{report_id}/vote", report_vote, methods=["POST"]),
     Route("/detections", detections, methods=["GET"]),
+    Route("/deterioration", deterioration_view, methods=["GET"]),
     Route("/road-areas", areas, methods=["GET"]),
     Route("/road-areas/{area_id}", area_detail, methods=["GET"]),
     Route("/notifications", notifications, methods=["GET"]),

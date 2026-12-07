@@ -424,6 +424,11 @@ export async function getRoadReports(filters = {}) {
   return { items: (items ?? []).map(normalizeReport), total: total ?? 0, hasMore: page * limit < (total ?? 0) };
 }
 
+/** Road segments with report history, trend (points/month) and forecast. See backend/deterioration.py. */
+export async function getDeterioration() {
+  return apiGet("/deterioration");
+}
+
 /** value: 1 = confirm, -1 = dispute, 0 = take the vote back. Returns {confirms, disputes, mine}. */
 export async function voteOnReport(id, value) {
   return backendRequest(`/api/reports/${encodeURIComponent(id)}/vote`, { method: "POST", json: { value } });

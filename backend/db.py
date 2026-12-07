@@ -41,7 +41,7 @@ from scoring import canonical, score_to_category
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("ROADWATCH_DB", os.path.join(HERE, "roadwatch.db"))
-GROUP_RADIUS_M = 75.0
+GROUP_RADIUS_M = 50.0              # a segment is ~100 m of one road (50 m either side of its centre)
 TOKEN_TTL_S = 7 * 24 * 3600        # stay signed in for a week
 TREND_THRESHOLD = 5.0              # score change treated as noise
 
@@ -393,6 +393,17 @@ def valid_coords(lat, lng) -> bool:
             and not (lat == 0 and lng == 0))
 
 
+_ROAD_WORDS = {"road", "rd", "marg", "street", "st", "highway", "hwy", "lane", "ln", "path"}
+
+
+def road_key(name) -> str | None:
+    """'Karve Rd.' and 'karve road' -> 'karve'. None for unnamed roads."""
+    words = [w for w in "".join(ch if ch.isalnum() else " " for ch in str(name or "").lower()).split()
+             if w not in _ROAD_WORDS]
+    key = " ".join(words)
+    return key if key and key not in ("unknown",) else None
+
+
 def find_or_create_area(conn, lat: float, lng: float, road_name=None, city=None) -> str | None:
     if not valid_coords(lat, lng):
         return None
@@ -403,7 +414,16 @@ def find_or_create_area(conn, lat: float, lng: float, road_name=None, city=None)
         (lat - 0.01, lat + 0.01, lng - 0.01, lng + 0.01),
     ).fetchall()
     best, best_d = None, None
+    name = road_key(road_name)
+    names = {}
+    if name and candidates:
+        marks = ",".join("?" * len(candidates))
+        names = {r["id"]: road_key(r["road_name"]) for r in conn.execute(
+            f"SELECT id, road_name FROM road_areas WHERE id IN ({marks})", [c["id"] for c in candidates]).fetchall()}
     for c in candidates:
+        other = names.get(c["id"])
+        if name and other and other != name:
+            continue   # same spot but a different road (e.g. at a junction): keep segments apart
         d = haversine_m(lat, lng, c["centre_lat"], c["centre_lng"])
         if d <= (c["grouping_radius_meters"] or GROUP_RADIUS_M) and (best_d is None or d < best_d):
             best, best_d = c["id"], d

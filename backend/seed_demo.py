@@ -1,15 +1,20 @@
 """
 Demo public reports for RoadWatch (for presentations and screenshots).
 
-    python seed_demo.py            add 8 demo reports with photos and community votes
-    python seed_demo.py --remove   delete them again
+    python seed_demo.py            add the demo data:
+                                     - 8 public reports with photos and community votes
+                                     - 4 roads (Kothrud, Baner, Shivajinagar) cut into 100 m segments,
+                                       with reports from June to December, for Deterioration tracking
+    python seed_demo.py --remove   delete all demo data again
 
 Safe to run twice: demo reports have fixed ids, so nothing is duplicated.
 Scores are computed with the real scoring (scoring.py) from the demo detections.
 Run it from the backend folder while the server is stopped or running.
 """
 
+import math
 import os
+import random
 import shutil
 import sys
 import uuid
@@ -54,19 +59,129 @@ def demo_id(i: int) -> str:
     return str(uuid.uuid5(NS, f"demo-report-{i}"))
 
 
+# ── deterioration demo: roads cut into 100 m segments, reports Jun -> Dec ─────
+# (road, zone, city, waypoints (lat, lng), length km, worst stretch (segment range), repaired segments + month)
+ROADS = [
+    ("Karve Road", "Kothrud", "Pune", [(18.5089, 73.8328), (18.5070, 73.8230), (18.5039, 73.8125), (18.5010, 73.8050)], 2.0, (7, 12), (15, 17, 3)),
+    ("Paud Road", "Kothrud", "Pune", [(18.5085, 73.8200), (18.5075, 73.8100), (18.5100, 73.8000)], 1.6, (3, 6), None),
+    ("Baner Road", "Baner", "Pune", [(18.5590, 73.7868), (18.5610, 73.7950), (18.5640, 73.8050)], 1.8, (11, 15), None),
+    ("FC Road", "Shivajinagar", "Pune", [(18.5300, 73.8420), (18.5236, 73.8414), (18.5180, 73.8410)], 1.2, (5, 9), (10, 11, 2)),
+]
+PEOPLE = ["Aarav K.", "Priya S.", "Rohit M.", "Sneha P.", "Vikram J.", "Neha D.", "Imran S.", "Kavya R.", "Arjun T.", "Meera L."]
+MONTH_DAYS = [12, 9, 14, 11, 16, 13, 3]            # day of month for each report, Jun..Dec 2026
+YEAR, FIRST_MONTH = 2026, 6
+
+
+def _along(points, n_segments):
+    """Centres of n consecutive 100 m segments along a polyline (lat, lng)."""
+    pts, cum = [points[0]], [0.0]
+    for a, b in zip(points, points[1:]):
+        steps = 40
+        for k in range(1, steps + 1):
+            p = (a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps)
+            cum.append(cum[-1] + db.haversine_m(pts[-1][0], pts[-1][1], p[0], p[1]))
+            pts.append(p)
+    out = []
+    for i in range(n_segments):
+        target = (i + 0.5) * 100.0
+        j = next((k for k, c in enumerate(cum) if c >= target), len(cum) - 1)
+        out.append(pts[j])
+    return out
+
+
+def _detections_for(target: float, rnd: random.Random):
+    """Detections whose real score (scoring.assess) lands close to the target score."""
+    if target >= 95:
+        return []
+    kinds = (["D40_pothole", "D20_alligator_crack"] if target < 45 else
+             ["D20_alligator_crack", "D00_longitudinal_crack"] if target < 70 else
+             ["D00_longitudinal_crack", "D10_transverse_crack"])
+    dets = []
+    for k in range(5):
+        cls = kinds[k % len(kinds)]
+        x, y = rnd.uniform(0.08, 0.5), rnd.uniform(0.2, 0.55)
+        w, h = rnd.uniform(0.2, 0.4), rnd.uniform(0.18, 0.35)
+        dets.append({"class_name": cls, "confidence": 0.9, "affected_area_ratio": round(w * h, 4), "bbox": [x, y, w, h]})
+        if assess(dets)["quality_score"] <= target:
+            lo, hi = 0.25, 0.95          # tune the last detection's confidence to hit the target
+            for _ in range(20):
+                dets[-1]["confidence"] = (lo + hi) / 2
+                if assess(dets)["quality_score"] > target:
+                    lo = dets[-1]["confidence"]
+                else:
+                    hi = dets[-1]["confidence"]
+            dets[-1]["confidence"] = round(hi, 3)
+            break
+    return dets
+
+
+def _photo_for(score: float) -> str:
+    return "r1.jpg" if score >= 85 else "d1.jpg" if score >= 68 else "p3.jpg" if score >= 52 else "p2.jpg" if score >= 40 else "p1.jpg"
+
+
+def add_series():
+    os.makedirs(os.path.join(UPLOAD_DIR, "reports"), exist_ok=True)
+    for name in ("r1.jpg", "d1.jpg", "p1.jpg", "p2.jpg", "p3.jpg"):
+        dst = os.path.join(UPLOAD_DIR, "reports", f"demo-{name}")
+        if not os.path.exists(dst):
+            shutil.copyfile(os.path.join(HERE, "demo", name), dst)
+    rnd = random.Random(7)
+    added = 0
+    for road, zone, city, way, km, hot, repair in ROADS:
+        n = int(round(km * 10))
+        for i, (lat, lng) in enumerate(_along(way, n)):
+            centre = (hot[0] + hot[1]) / 2
+            heat = max(0.0, 1 - abs(i - centre) / ((hot[1] - hot[0]) / 2 + 1))
+            repaired_here = bool(repair and repair[0] <= i <= repair[1])
+            start = (70 if repaired_here else 80) + rnd.random() * 14 - heat * 6
+            rate = -(7.5 if repaired_here else 0.5 + rnd.random() * 1.1 + heat * 9.5)
+            for m in range(7):
+                # every random draw happens before the "already there?" check, so re-runs add nothing
+                skip = 0 < m < 6 and rnd.random() < 0.25          # nobody reported this segment that month
+                noise, d_lat, d_lng = rnd.uniform(-2, 2), rnd.uniform(-0.00012, 0.00012), rnd.uniform(-0.00012, 0.00012)
+                who, hour, minute = rnd.choice(PEOPLE), rnd.randint(9, 18), rnd.randint(0, 59)
+                score = start + rate * m + noise
+                if repaired_here and m >= repair[2]:
+                    score = 94 - (m - repair[2]) * 0.9 + noise / 2
+                score = max(12.0, min(99.0, score))
+                dets = _detections_for(score, random.Random(f"{road}-{i}-{m}"))
+                if skip:
+                    continue
+                rid = str(uuid.uuid5(NS, f"demo-series-{road}-{i}-{m}"))
+                with db.connect() as conn:
+                    if conn.execute("SELECT 1 FROM road_reports WHERE id = ?", (rid,)).fetchone():
+                        continue
+                data = {"id": rid, "kind": "analysis", "latitude": lat + d_lat, "longitude": lng + d_lng,
+                        "location_source": "browser_gps", "location": road, "city": city, "is_public": True,
+                        "name": who, "detections": dets, "model_version": "demo"}
+                db.save_report(data, None, f"/uploads/reports/demo-{_photo_for(score)}", assess(dets))
+                when = datetime(YEAR, FIRST_MONTH + m, MONTH_DAYS[m], hour, minute, tzinfo=timezone.utc).isoformat(timespec="milliseconds")
+                with db.connect() as conn:
+                    conn.execute("UPDATE road_reports SET location = ?, created_at = ?, updated_at = ? WHERE id = ?",
+                                 (f"{road}, {zone}, {city}, Maharashtra", when, when, rid))
+                    conn.execute("UPDATE quality_history SET report_date = ?, created_at = ? WHERE report_id = ?", (when, when, rid))
+                added += 1
+    with db.connect() as conn:   # area statistics follow the back-dated reports
+        for (aid,) in conn.execute("SELECT DISTINCT road_area_id FROM road_reports WHERE model_version = 'demo'").fetchall():
+            db.refresh_area(conn, aid)
+    return added
+
+
 def remove():
-    ids = [demo_id(i) for i in range(len(DEMO))]
     with db.connect() as conn:
-        areas = {r["road_area_id"] for r in conn.execute(
-            f"SELECT road_area_id FROM road_reports WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()}
-        conn.execute(f"DELETE FROM road_reports WHERE id IN ({','.join('?' * len(ids))})", ids)
+        areas = {r[0] for r in conn.execute(
+            "SELECT DISTINCT road_area_id FROM road_reports WHERE model_version = 'demo'").fetchall()}
+        conn.execute("DELETE FROM road_reports WHERE model_version = 'demo'")
         for a in areas - {None}:
-            db.refresh_area(conn, a)
-    for rid in ids:
-        path = os.path.join(UPLOAD_DIR, "reports", f"{rid}.jpg")
-        if os.path.isfile(path):
-            os.remove(path)
-    print("Demo reports removed.")
+            if conn.execute("SELECT 1 FROM road_reports WHERE road_area_id = ?", (a,)).fetchone():
+                db.refresh_area(conn, a)
+            else:
+                conn.execute("DELETE FROM road_areas WHERE id = ?", (a,))
+    folder = os.path.join(UPLOAD_DIR, "reports")
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if name.startswith("demo-") or name in {f"{demo_id(i)}.jpg" for i in range(len(DEMO))}:
+            os.remove(os.path.join(folder, name))
+    print("Demo data removed.")
 
 
 def add():
@@ -93,7 +208,9 @@ def add():
                 conn.execute("INSERT OR IGNORE INTO report_votes (report_id, voter, value, created_at) VALUES (?,?,?,?)",
                              (rid, f"d:demo-voter-{k:03d}", 1 if k < confirms else -1, when))
         added += 1
-    print(f"Added {added} demo report(s). Open the Reports page to see them." if added else "Demo reports are already there.")
+    series = add_series()
+    print(f"Added {added} demo report(s) and {series} deterioration report(s)." if added or series
+          else "Demo data is already there.")
 
 
 if __name__ == "__main__":

@@ -233,3 +233,18 @@ def test_votes_confirm_dispute_and_sort(tokens):
     assert [r["location"] for r in page["items"]] == ["Vote Road A", "Vote Road B"]
     assert page["items"][0]["votes"] == {"confirms": 2, "disputes": 0, "mine": 1}
     assert page["items"][1]["votes"]["mine"] == -1
+
+
+def test_deterioration_endpoint_and_road_aware_grouping(tokens):
+    admin, user = tokens
+    # two reports 20 m apart on the same road -> one segment; a different road at the same spot -> its own segment
+    s, a = save_analysis(user, 18.5001, 73.8001, [POTHOLE], place="Seg Test Road")
+    s, b = save_analysis(user, 18.50028, 73.8001, [CRACK], place="Seg Test Rd")
+    s, c = save_analysis(user, 18.5001, 73.8001, [CRACK], place="Other Cross Street")
+    assert a["road_area_id"] == b["road_area_id"] != c["road_area_id"]
+    s, body = call("GET", "/deterioration", token=user)
+    assert s == 200 and body["repair_line"] == 40.0
+    seg = next(x for x in body["segments"] if x["id"] == a["road_area_id"])
+    assert seg["road"] == "Seg Test Road" and len(seg["reports"]) == 2
+    assert seg["rate"] is None and seg["status"] == "Not enough data"       # only 2 reports, same day
+    assert seg["reports"][0]["damage"] and seg["reports"][0]["image_url"].startswith("http")

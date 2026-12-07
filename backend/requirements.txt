@@ -3,3 +3,5 @@ uvicorn==0.30.6
 ultralytics==8.4.180
 python-multipart==0.0.9
 Pillow==10.4.0
+# Optional: RF-DETR segmentation (better outlines). Needs rfdetr_seg.pth in this folder.
+# rfdetr==1.*

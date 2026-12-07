@@ -7,7 +7,8 @@ Run:
 
 Optional environment variables:
     ROADWATCH_MODEL      detection weights     (default best.pt)
-    ROADWATCH_SEG_MODEL  segmentation weights  (default seg.pt, if that file exists)
+    ROADWATCH_SEG_MODEL  segmentation weights  (default rfdetr_seg.pth if present and the rfdetr
+                         package is installed, otherwise seg.pt; a .pth file means RF-DETR)
     ROADWATCH_SEG_EXTRA_CONF  min confidence for outlines that match no detection (default 0.5)
     ROADWATCH_CONF   confidence cut-off  (default 0.25)
     ROADWATCH_IOU    NMS IoU threshold   (default 0.5)
@@ -35,7 +36,11 @@ log = logging.getLogger("roadwatch")
 
 MODEL_PATH = os.getenv("ROADWATCH_MODEL", "best.pt")
 # Optional YOLO segmentation model: adds each defect's outline and measures its real area.
-SEG_MODEL_PATH = os.getenv("ROADWATCH_SEG_MODEL") or ("seg.pt" if os.path.exists("seg.pt") else None)
+def _default_seg():
+    if os.path.exists("rfdetr_seg.pth"):
+        return "rfdetr_seg.pth"
+    return "seg.pt" if os.path.exists("seg.pt") else None
+SEG_MODEL_PATH = os.getenv("ROADWATCH_SEG_MODEL") or _default_seg()
 # The detector decides what is damage; segmentation adds the outline. An outline that overlaps no
 # detection is only shown when the segmentation model is at least this confident on its own.
 SEG_EXTRA_CONF = float(os.getenv("ROADWATCH_SEG_EXTRA_CONF", "0.5"))
@@ -46,7 +51,9 @@ CONF_THRESHOLD = float(os.getenv("ROADWATCH_CONF", "0.25"))
 IOU_THRESHOLD = float(os.getenv("ROADWATCH_IOU", "0.5"))
 # The segmentation model is weaker (mask mAP50 ~0.29), so it gets a lower cut-off; its outlines
 # only attach to detections that overlap them, so this lets more real outlines through safely.
-SEG_CONF = float(os.getenv("ROADWATCH_SEG_CONF", "0.15"))
+# RF-DETR (mask mAP50 0.475) is stronger and its scores run lower than YOLO's, so it gets its own default.
+_SEG_IS_RFDETR = bool(SEG_MODEL_PATH and SEG_MODEL_PATH.endswith(".pth"))
+SEG_CONF = float(os.getenv("ROADWATCH_SEG_CONF", "0.3" if _SEG_IS_RFDETR else "0.15"))
 IMGSZ = int(os.getenv("ROADWATCH_IMGSZ", "640"))
 AUGMENT = os.getenv("ROADWATCH_AUGMENT", "0").strip().lower() in {"1", "true", "yes"}
 
@@ -71,7 +78,18 @@ except Exception as exc:
     raise
 
 seg_model = None
-if SEG_MODEL_PATH:
+if SEG_MODEL_PATH and _SEG_IS_RFDETR:
+    try:
+        from rfdetr_seg import RFDETRSegmenter
+        seg_model = RFDETRSegmenter(SEG_MODEL_PATH)
+        log.info("RF-DETR segmentation model loaded from %s.", SEG_MODEL_PATH)
+    except Exception as exc:
+        log.warning("RF-DETR model %s could not be loaded (%s). Install it with: pip install rfdetr", SEG_MODEL_PATH, exc)
+        seg_model = None
+        if os.path.exists("seg.pt") and not os.getenv("ROADWATCH_SEG_MODEL"):
+            SEG_MODEL_PATH, _SEG_IS_RFDETR, SEG_CONF = "seg.pt", False, float(os.getenv("ROADWATCH_SEG_CONF", "0.15"))
+            log.info("Falling back to seg.pt for outlines.")
+if SEG_MODEL_PATH and not _SEG_IS_RFDETR:
     try:
         seg_model = YOLO(SEG_MODEL_PATH)
         log.info("Segmentation model loaded from %s. Classes: %s", SEG_MODEL_PATH, list(seg_model.names.values()))
@@ -147,7 +165,9 @@ async def predict(image: UploadFile = File(...)):
 
     # Separate segmentation model: run it and give each detection the outline that overlaps it.
     segments = []
-    if seg_model is not None:
+    if seg_model is not None and _SEG_IS_RFDETR:
+        segments = seg_model.predict(pil, threshold=SEG_CONF)
+    elif seg_model is not None:
         rs = seg_model.predict(source=pil, conf=SEG_CONF, iou=IOU_THRESHOLD, imgsz=IMGSZ, verbose=False)[0]
         polys = _polygons(rs)
         for k, box in enumerate(rs.boxes):
@@ -158,6 +178,7 @@ async def predict(image: UploadFile = File(...)):
                 "confidence": round(float(box.conf[0]), 4),
                 "polygon": polys[k],
             })
+    if seg_model is not None:
         found = len(segments)
         segments = [s for s in attach(detections, segments) if s["confidence"] >= SEG_EXTRA_CONF]
         log.info("Segmentation: %d outlines, %d matched a detection",

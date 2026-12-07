@@ -44,3 +44,14 @@ def test_attach_ignores_weak_overlap():
     segs = [{"polygon": square(0.28, 0.28, 0.6, 0.6), "class_name": "pothole", "confidence": 0.9}]
     left = attach(dets, segs)
     assert "polygon" not in dets[0] and left == segs
+
+
+def test_rfdetr_mask_to_polygon_takes_largest_region():
+    import numpy as np
+    from rfdetr_seg import mask_to_polygon
+    m = np.zeros((100, 200), bool)
+    m[20:60, 50:150] = True   # main defect
+    m[80:85, 0:5] = True      # speck
+    poly = mask_to_polygon(m)
+    assert abs(polygon_area(poly) - 0.193) < 0.01
+    assert mask_to_polygon(np.zeros((10, 10), bool)) == []

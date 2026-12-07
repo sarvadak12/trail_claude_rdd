@@ -87,7 +87,8 @@ export default function CommunityReportCard({ report, index = 0, onVoted }) {
   const color = condition ? CONDITION[condition].color : "#7a8a80";
 
   const title = report.location?.name || report.address || "Unnamed road";
-  const address = [report.address && report.address !== title ? report.address : null, report.city]
+  const street = report.address && report.address !== title ? report.address : null;
+  const address = [street, street && report.city && street.includes(report.city) ? null : report.city]
     .filter(Boolean).join(", ") || (typeof report.location?.lat === "number"
       ? `${report.location.lat.toFixed(5)}, ${report.location.lng.toFixed(5)}` : "Location not shared");
 

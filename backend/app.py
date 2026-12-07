@@ -11,6 +11,10 @@ Optional environment variables:
     ROADWATCH_SEG_EXTRA_CONF  min confidence for outlines that match no detection (default 0.5)
     ROADWATCH_CONF   confidence cut-off  (default 0.25)
     ROADWATCH_IOU    NMS IoU threshold   (default 0.5)
+    ROADWATCH_SEG_CONF  confidence cut-off for the segmentation model (default 0.15;
+                        its outlines are only kept where they overlap a detection)
+    ROADWATCH_IMGSZ  inference size in pixels (default 640; try 960 or 1280 for close-ups)
+    ROADWATCH_AUGMENT  1 = test-time augmentation (flips/scales, slower, often finds more)
 
 Frontend env: VITE_API_BASE_URL=http://localhost:8000
 """
@@ -40,6 +44,11 @@ SEG_EXTRA_CONF = float(os.getenv("ROADWATCH_SEG_EXTRA_CONF", "0.5"))
 # 0.10 (the old value) let through many false positives that dragged scores down.
 CONF_THRESHOLD = float(os.getenv("ROADWATCH_CONF", "0.25"))
 IOU_THRESHOLD = float(os.getenv("ROADWATCH_IOU", "0.5"))
+# The segmentation model is weaker (mask mAP50 ~0.29), so it gets a lower cut-off; its outlines
+# only attach to detections that overlap them, so this lets more real outlines through safely.
+SEG_CONF = float(os.getenv("ROADWATCH_SEG_CONF", "0.15"))
+IMGSZ = int(os.getenv("ROADWATCH_IMGSZ", "640"))
+AUGMENT = os.getenv("ROADWATCH_AUGMENT", "0").strip().lower() in {"1", "true", "yes"}
 
 app = FastAPI(title="RoadWatch Inference API")
 app.add_middleware(
@@ -89,6 +98,9 @@ def health():
         "model": MODEL_PATH,
         "classes": list(model.names.values()),
         "conf_threshold": CONF_THRESHOLD,
+        "seg_conf_threshold": SEG_CONF,
+        "imgsz": IMGSZ,
+        "augment": AUGMENT,
         "scoring_version": SCORING_VERSION,
         "segmentation_model": SEG_MODEL_PATH if seg_model is not None else None,
     }
@@ -105,10 +117,10 @@ async def predict(image: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Could not decode image.")
 
     orig_w, orig_h = pil.size
-    log.info("Running inference (conf=%.2f) …", CONF_THRESHOLD)
+    log.info("Running inference (conf=%.2f, imgsz=%d, augment=%s) …", CONF_THRESHOLD, IMGSZ, AUGMENT)
     # YOLO letterboxes to imgsz itself; passing the full image keeps thin cracks sharp.
     results = model.predict(source=pil, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD,
-                            imgsz=640, verbose=False)
+                            imgsz=IMGSZ, augment=AUGMENT, verbose=False)
     r = results[0]
     own_polygons = _polygons(r)   # set when the detection model is itself a segmentation model
 
@@ -136,7 +148,7 @@ async def predict(image: UploadFile = File(...)):
     # Separate segmentation model: run it and give each detection the outline that overlaps it.
     segments = []
     if seg_model is not None:
-        rs = seg_model.predict(source=pil, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, imgsz=640, verbose=False)[0]
+        rs = seg_model.predict(source=pil, conf=SEG_CONF, iou=IOU_THRESHOLD, imgsz=IMGSZ, verbose=False)[0]
         polys = _polygons(rs)
         for k, box in enumerate(rs.boxes):
             if k >= len(polys) or len(polys[k]) < 3:
@@ -146,7 +158,10 @@ async def predict(image: UploadFile = File(...)):
                 "confidence": round(float(box.conf[0]), 4),
                 "polygon": polys[k],
             })
+        found = len(segments)
         segments = [s for s in attach(detections, segments) if s["confidence"] >= SEG_EXTRA_CONF]
+        log.info("Segmentation: %d outlines, %d matched a detection",
+                 found, sum(1 for d in detections if d.get("polygon")))
 
     # With an outline, the damaged area is the outline's area, not the (larger) box area.
     for d in detections:

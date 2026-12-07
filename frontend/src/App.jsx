@@ -10,6 +10,7 @@ import ProtectedRoute from '@/components/ProtectedRoute';
 import ScrollToTop from './components/ScrollToTop';
 import Home from '@/pages/Home';
 import Upload from '@/pages/Upload';
+import AnalysisResult from "@/pages/AnalysisResult";
 import RoadMap from '@/pages/RoadMap';
 import RoadHistory from '@/pages/RoadHistory';
 import DeteriorationTracking from '@/pages/DeteriorationTracking';
@@ -63,6 +64,7 @@ const AuthenticatedApp = () => {
     <Routes location={location}>
       <Route path="/" element={<Home />} />
       <Route path="/upload" element={<Upload />} />
+      <Route path="/upload/result" element={<AnalysisResult />} />
       <Route path="/map" element={<RoadMap />} />
       <Route path="/public/road-history" element={<RoadHistory />} />
       <Route path="/road-history" element={<Navigate to="/public/road-history" replace />} />

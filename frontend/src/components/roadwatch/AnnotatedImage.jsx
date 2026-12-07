@@ -40,19 +40,17 @@ function Toggle({ on, onChange, disabled, children, title }) {
  *   detections: [{ box: {x,y,w,h} (0..1, top-left), polygon?: [[x,y],...], severity, type, confidence }]
  *   segments:   [{ polygon, severity?, label, confidence }]  (masks that matched no box)
  */
-export default function AnnotatedImage({ src, width, height, detections = [], segments = [], children = null }) {
+export default function AnnotatedImage({
+  src, width, height, detections = [], segments = [], children = null,
+  showTable = true, // the result page shows the table separately, below the image
+  activeType: controlledType, onActiveType,
+}) {
   const [natural, setNatural] = useState(width && height ? { w: width, h: height } : null);
   const [showBoxes, setShowBoxes] = useState(true);
   const [showMasks, setShowMasks] = useState(true);
-  const [activeType, setActiveType] = useState(null); // highlights every defect of one type
-  // Known types first (worst first), then any type the model returned that isn't in the table.
-  const presentKeys = [...new Set(detections.map((d) => typeKey(d.type)))];
-  const presentClasses = [
-    ...CLASSES.filter((cls) => presentKeys.includes(cls.key)),
-    ...presentKeys
-      .filter((k) => k && !CLASSES.some((cls) => cls.key === k))
-      .map((k) => ({ key: k, code: "", label: k.replace(/_/g, " ").replace(/^\w/, (ch) => ch.toUpperCase()) })),
-  ];
+  const [ownType, setOwnType] = useState(null); // highlights every defect of one type
+  const activeType = onActiveType ? controlledType ?? null : ownType;
+  const setActiveType = onActiveType || setOwnType;
 
   const masks = [
     ...detections.map((d, i) => (Array.isArray(d.polygon) && d.polygon.length > 2 ? { ...d, key: `d${i}`, index: i } : null)).filter(Boolean),
@@ -169,8 +167,24 @@ export default function AnnotatedImage({ src, width, height, detections = [], se
         </span>
       </div>
 
-      {/* only the damage types actually found; pointing at one highlights its boxes */}
-      <div className="mt-4 overflow-hidden rounded-[16px] border border-border/60" role="table" aria-label="Damage found">
+      {showTable ? <div className="mt-4"><DamageTable detections={detections} activeType={activeType} onActiveType={setActiveType} /></div> : null}
+    </div>
+  );
+}
+
+
+/** Table of the damage types found in the photo; pointing at a row highlights that type's boxes. */
+export function DamageTable({ detections = [], activeType = null, onActiveType = () => {} }) {
+  // Known types first (worst first), then any type the model returned that isn't in the table.
+  const presentKeys = [...new Set(detections.map((d) => typeKey(d.type)))];
+  const presentClasses = [
+    ...CLASSES.filter((cls) => presentKeys.includes(cls.key)),
+    ...presentKeys
+      .filter((k) => k && !CLASSES.some((cls) => cls.key === k))
+      .map((k) => ({ key: k, code: "", label: k.replace(/_/g, " ").replace(/^\w/, (ch) => ch.toUpperCase()) })),
+  ];
+  return (
+    <div className="overflow-hidden rounded-[16px] border border-border/60" role="table" aria-label="Damage found">
         <div role="row" className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 bg-muted/60 px-4 py-2 text-[11px] font-semibold text-muted-foreground">
           <span role="columnheader">Damage type</span>
           <span role="columnheader" className="w-12 text-right">Found</span>
@@ -192,10 +206,10 @@ export default function AnnotatedImage({ src, width, height, detections = [], se
               key={cls.key}
               role="row"
               tabIndex={count ? 0 : -1}
-              onMouseEnter={() => count && setActiveType(cls.key)}
-              onMouseLeave={() => setActiveType(null)}
-              onFocus={() => count && setActiveType(cls.key)}
-              onBlur={() => setActiveType(null)}
+              onMouseEnter={() => count && onActiveType(cls.key)}
+              onMouseLeave={() => onActiveType(null)}
+              onFocus={() => count && onActiveType(cls.key)}
+              onBlur={() => onActiveType(null)}
               className={`grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-4 border-t border-border/50 px-4 py-2.5 text-sm outline-none transition-colors ${
                 activeType === cls.key ? "bg-accent" : ""
               } ${count ? "" : "text-muted-foreground"}`}
@@ -221,6 +235,5 @@ export default function AnnotatedImage({ src, width, height, detections = [], se
           );
         })}
       </div>
-    </div>
   );
 }

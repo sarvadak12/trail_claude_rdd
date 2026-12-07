@@ -1,19 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { Loader2, RefreshCw, ScanLine, UploadCloud } from "lucide-react";
 import PageShell from "@/components/roadwatch/PageShell";
 import PageIntro from "@/components/roadwatch/PageIntro";
 import RoadScanAnimation from "@/components/roadwatch/RoadScanAnimation";
-import AnnotatedImage from "@/components/roadwatch/AnnotatedImage";
-import ConditionMeter from "@/components/roadwatch/ConditionMeter";
-import DetectionResult from "@/components/roadwatch/DetectionResult";
 import LocationPanel from "@/components/roadwatch/LocationPanel";
-import SaveReportPanel from "@/components/roadwatch/SaveReportPanel";
-import DownloadReportButton from "@/components/roadwatch/DownloadReportButton";
-import { useAuth } from "@/lib/AuthContext";
-import { useToast } from "@/components/ui/use-toast";
-import { analyzeRoadImage, saveAnalysisReport } from "@/services/api";
-import { reportModelFromAnalysis, shortReportId } from "@/lib/reportExport";
+import { analyzeRoadImage } from "@/services/api";
+import { setAnalysisSession } from "@/lib/analysisSession";
 import { geocodeAddress, lookupArea, readExifGps, validateCoords } from "@/lib/geo";
 import { readStampedLocation } from "@/lib/ocrLocation";
 
@@ -21,38 +15,6 @@ const MAX_BYTES = 12 * 1024 * 1024;
 // The scan stays on screen at least this long, so the inspection is visible even when the model is fast.
 const MIN_SCAN_MS = 3000;
 
-
-const IDLE_SAVE = { status: "idle", error: null, report: null };
-const SEV = [
-  ["high", "High", "#ef4444"],
-  ["medium", "Medium", "#f97316"],
-  ["low", "Low", "#eab308"],
-];
-
-/** Quality score meter shown beside the output image once the analysis is done. */
-export function ConditionCard({ result }) {
-  const counts = result?.severitySummary || {};
-  const total = result?.detections?.length ?? 0;
-  return (
-    <section aria-labelledby="condition-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
-      <h2 id="condition-heading" className="text-lg font-semibold tracking-tight">Road condition</h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {total ? `${total} ${total === 1 ? "defect" : "defects"} found in this photo` : "No damage found in this photo"}
-      </p>
-      <div className="mt-4">
-        <ConditionMeter score={result.qualityScore} category={result.qualityCategory} />
-      </div>
-      <div className="mt-5 grid grid-cols-3 gap-2 text-center">
-        {SEV.map(([key, label, color]) => (
-          <div key={key} className="rounded-[14px] bg-muted/70 px-3 py-2.5">
-            <p className="text-xl font-semibold" style={{ color }}>{counts[key] ?? 0}</p>
-            <p className="text-xs text-muted-foreground">{label} severity</p>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
 
 /** crypto.randomUUID() only exists on secure origins; fall back so plain-http dev still works. */
 function newReportId() {
@@ -87,20 +49,14 @@ function RoadBackdrop() {
 }
 
 export default function Upload() {
-  const { isAuthenticated, isLoadingAuth } = useAuth();
-  const { toast } = useToast();
+  const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
 
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [dragging, setDragging] = useState(false);
-  const [status, setStatus] = useState("idle"); // idle | analyzing | done | error
-  const [result, setResult] = useState(null);
+  const [status, setStatus] = useState("idle"); // idle | analyzing | error  (a finished analysis opens the result page)
   const [error, setError] = useState(null);
-  const [reportId, setReportId] = useState(null);
-  const [analyzedAt, setAnalyzedAt] = useState(null);
-  const [save, setSave] = useState(IDLE_SAVE);
-  const [isPublic, setIsPublic] = useState(false);
 
   // Location: the photo's GPS data, else the coordinates printed on the photo (OCR), else a typed address.
   const [locStatus, setLocStatus] = useState("idle"); // idle | reading | ocr-reading | photo | ocr | manual
@@ -114,7 +70,6 @@ export default function Upload() {
 
   const abortRef = useRef(null);
   const analyzingRef = useRef(false);
-  const savingRef = useRef(false);
   const fileRef = useRef(null);
 
   useEffect(
@@ -127,8 +82,6 @@ export default function Upload() {
 
   const busy = status === "analyzing";
   const scanning = busy || locScan;
-  const saving = save.status === "saving";
-  const saved = save.status === "saved";
 
   const checked = validateCoords(coords.lat, coords.lng);
   const source = { photo: "exif_gps", ocr: "photo_ocr" }[locStatus] || "manual_location";
@@ -138,10 +91,6 @@ export default function Upload() {
     locStatus === "manual" && address.trim() ? address.trim() : [area.trim(), city.trim()].filter(Boolean).join(", ");
 
   const clearReport = () => {
-    setResult(null);
-    setReportId(null);
-    setAnalyzedAt(null);
-    setSave(IDLE_SAVE);
     setStatus("idle");
     setError(null);
   };
@@ -235,7 +184,7 @@ export default function Upload() {
   };
 
   const chooseFile = (next) => {
-    if (!next || scanning || saving) return;
+    if (!next || scanning) return;
     if (!next.type.startsWith("image/")) {
       setError("Choose an image file (JPG, PNG or WEBP).");
       return;
@@ -261,9 +210,6 @@ export default function Upload() {
     abortRef.current = controller;
     setStatus("analyzing");
     setError(null);
-    setResult(null);
-    setSave(IDLE_SAVE);
-    setReportId(null);
     // The scan stays on screen for at least MIN_SCAN_MS, however quickly the model answers.
     const started = Date.now();
     const settle = () => new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SCAN_MS - (Date.now() - started))));
@@ -277,10 +223,21 @@ export default function Upload() {
       }
       await settle();
       if (controller.signal.aborted) return;
-      setResult(analysis);
-      setReportId(newReportId());
-      setAnalyzedAt(new Date());
-      setStatus("done");
+      // Open the result page; the location is fixed from here on.
+      setAnalysisSession({
+        file,
+        result: analysis,
+        reportId: newReportId(),
+        analyzedAt: new Date(),
+        coords,
+        locStatus,
+        area,
+        city,
+        address,
+        placeName,
+        confirmedLoc,
+      });
+      navigate("/upload/result");
     } catch (analysisError) {
       if (analysisError?.name === "AbortError") return;
       setError(analysisError?.message || "The image could not be analyzed.");
@@ -289,37 +246,11 @@ export default function Upload() {
       analyzingRef.current = false;
       abortRef.current = null;
     }
-  }, [file, placeName, locScan]);
-
-  const handleSave = useCallback(async () => {
-    if (savingRef.current || saved || !result || !file || !reportId) return;
-    savingRef.current = true;
-    setSave({ status: "saving", error: null, report: null });
-    try {
-      const { report } = await saveAnalysisReport({
-        reportId,
-        file,
-        analysis: result,
-        location: confirmedLoc,
-        placeName,
-        isPublic,
-      });
-      setSave({ status: "saved", error: null, report });
-      toast({ title: "Report saved", description: `${shortReportId(reportId)} is now in Road History.` });
-    } catch (saveError) {
-      setSave({ status: "failed", error: saveError?.message || "The report could not be saved.", report: null });
-    } finally {
-      savingRef.current = false;
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved, result, file, reportId, coords, locStatus, placeName, isPublic]);
+  }, [file, placeName, locScan, coords, locStatus, area, city, address, navigate]);
 
   const reset = () => {
-    if (busy || saving) return;
-    if (result && isAuthenticated && !saved) {
-      const proceed = window.confirm("This report hasn't been saved to Road History yet. Start over anyway?");
-      if (!proceed) return;
-    }
+    if (busy) return;
     if (preview) URL.revokeObjectURL(preview);
     fileRef.current = null;
     setFile(null);
@@ -328,31 +259,7 @@ export default function Upload() {
     clearLocation();
     setLocStatus("idle");
     setLocScan(false);
-    setIsPublic(false);
   };
-
-  const lifecycle = useMemo(() => {
-    if (status === "analyzing") return { label: "Analysis in progress", tone: "info" };
-    if (status === "error") return { label: "Analysis failed", tone: "error" };
-    if (status === "done") {
-      if (save.status === "saving") return { label: "Saving report", tone: "info" };
-      if (save.status === "saved") return { label: "Report saved", tone: "ok" };
-      if (save.status === "failed") return { label: "Save failed", tone: "error" };
-      return { label: "Analysis completed · not saved yet", tone: "warn" };
-    }
-    return null;
-  }, [status, save.status]);
-
-  const getDownloadModel = () =>
-    reportModelFromAnalysis({
-      reportId,
-      analyzedAt,
-      analysis: result,
-      location: confirmedLoc,
-      placeName,
-      imageName: file?.name,
-      saved,
-    });
 
   return (
     <PageShell>
@@ -373,22 +280,14 @@ export default function Upload() {
               type="file"
               accept="image/*"
               className="peer sr-only"
-              disabled={scanning || saving}
+              disabled={scanning}
               onChange={(event) => {
                 chooseFile(event.target.files && event.target.files[0]);
                 event.target.value = ""; // allow choosing the same file again
               }}
             />
 
-            {preview && status === "done" && result ? (
-              <AnnotatedImage
-                src={preview}
-                width={result.imageWidth}
-                height={result.imageHeight}
-                detections={result.detections}
-                segments={result.segments}
-              />
-            ) : preview ? (
+            {preview ? (
               <div className="relative aspect-square overflow-hidden rounded-[22px] bg-[#1d2622]">
                 <img
                   src={preview}
@@ -432,9 +331,8 @@ export default function Upload() {
 
           </div>
 
-          {/* Quality score, location and actions */}
+          {/* Location and actions */}
           <div className="space-y-6">
-            {status === "done" && result?.qualityScore != null ? <ConditionCard result={result} /> : null}
             <LocationPanel
               status={locStatus}
               lat={coords.lat}
@@ -452,14 +350,14 @@ export default function Upload() {
               addressSearch={addressSearch}
               onArea={setArea}
               onCity={setCity}
-              disabled={busy || saving || saved}
+              disabled={busy}
             />
             <div>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={analyze}
-                disabled={!file || scanning || saving || status === "done"}
+                disabled={!file || scanning}
                 aria-busy={busy}
                 className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition hover:scale-[1.02] disabled:opacity-50"
               >
@@ -479,7 +377,7 @@ export default function Upload() {
                 <button
                   type="button"
                   onClick={reset}
-                  disabled={scanning || saving}
+                  disabled={scanning}
                   className="inline-flex items-center justify-center rounded-full border border-primary/40 px-6 py-3 text-sm font-semibold text-primary transition-colors hover:bg-primary/5 disabled:opacity-50"
                 >
                   Start over
@@ -503,35 +401,6 @@ export default function Upload() {
           </div>
         </div>
 
-        {status === "done" && result ? (
-          <DetectionResult
-            result={result}
-            previewUrl={preview}
-            fileName={file?.name}
-            onReset={reset}
-            address={placeName || null}
-            reportId={reportId}
-            displayId={shortReportId(reportId)}
-            analyzedAt={analyzedAt}
-            lifecycle={lifecycle}
-            location={confirmedLoc}
-            compact
-            actions={<DownloadReportButton showJson getModel={getDownloadModel} getImage={() => file} />}
-          >
-            <SaveReportPanel
-              isAuthenticated={isAuthenticated}
-              authLoading={isLoadingAuth}
-              save={save}
-              onSave={handleSave}
-              isPublic={isPublic}
-              onPublicChange={setIsPublic}
-              locationPending={false}
-              hasConfirmedLocation={Boolean(confirmedLoc)}
-              displayId={shortReportId(reportId)}
-              reportId={reportId}
-            />
-          </DetectionResult>
-        ) : null}
       </div>
     </PageShell>
   );

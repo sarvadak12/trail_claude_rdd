@@ -1,4 +1,4 @@
-import { Loader2, Search } from "lucide-react";
+import { Loader2, Lock, Search } from "lucide-react";
 
 /**
  * Location card on the upload page: Latitude, Longitude, Area, City.
@@ -21,13 +21,25 @@ const SEARCH_TEXT = {
   failed: "The address search isn't available right now. The address will be saved as written.",
 };
 
-function Box({ label, value, onChange, readOnly, placeholder, mono = false }) {
+// Where a locked report's location came from.
+const LOCKED_SOURCE = {
+  photo: "From the photo's GPS data",
+  ocr: "From the coordinates printed on the photo",
+  manual: "From the address you entered",
+};
+
+function Box({ label, value, onChange, readOnly, placeholder, mono = false, locked = false }) {
   return (
-    <label className="block rounded-[16px] border border-border/70 bg-background/60 px-4 py-3 transition-colors focus-within:border-primary">
+    <label
+      className={`block rounded-[16px] border px-4 py-3 transition-colors ${
+        locked ? "border-border/50 bg-muted/60 text-foreground/75" : "border-border/70 bg-background/60 focus-within:border-primary"
+      }`}
+    >
       <span className="block text-[11px] font-medium text-muted-foreground">{label}</span>
       <input
         value={value}
-        readOnly={readOnly}
+        readOnly={readOnly || locked}
+        disabled={locked}
         onChange={(event) => onChange?.(event.target.value)}
         placeholder={placeholder}
         className={`mt-0.5 w-full bg-transparent text-[15px] font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground/60 ${mono ? "tabular-nums" : ""} ${readOnly ? "cursor-default" : ""}`}
@@ -39,7 +51,31 @@ function Box({ label, value, onChange, readOnly, placeholder, mono = false }) {
 export default function LocationPanel({
   status, lat, lng, area, city, lookingUp, onLatLng, onArea, onCity,
   address, onAddress, onFindAddress, addressSearch, disabled,
+  locked = false, // after the analysis: the location is fixed and shown read-only
 }) {
+  if (locked) {
+    const show = (v) => (typeof v === "number" ? v.toFixed(6) : v ?? "");
+    return (
+      <section aria-labelledby="location-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+        <h2 id="location-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          Location
+          <Lock className="h-4 w-4 text-muted-foreground" aria-label="locked" />
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {lat !== "" && lat != null ? LOCKED_SOURCE[status] || "Location recorded for this report" : "No location was added for this photo"}
+        </p>
+        {status === "manual" && address?.trim() ? (
+          <p className="mt-4 rounded-[16px] border border-border/50 bg-muted/60 px-4 py-3 text-sm text-foreground/75">{address.trim()}</p>
+        ) : null}
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <Box locked label="Latitude" mono value={show(lat)} placeholder="—" />
+          <Box locked label="Longitude" mono value={show(lng)} placeholder="—" />
+          <Box locked label="Area" value={area || ""} placeholder="—" />
+          <Box locked label="City" value={city || ""} placeholder="—" />
+        </div>
+      </section>
+    );
+  }
   const source = SOURCE_TEXT[status] || SOURCE_TEXT.idle;
   const manual = status === "manual";
   const coordsEditable = manual && !disabled;

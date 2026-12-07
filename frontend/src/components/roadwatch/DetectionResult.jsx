@@ -166,7 +166,7 @@ export default function DetectionResult({
               ? `${detections.length} ${detections.length === 1 ? "detection" : "detections"} found`
               : "Analysis complete"}
           </h2>
-          <p className="mt-3 max-w-xl leading-relaxed text-muted-foreground">
+          <p className={`mt-3 max-w-xl leading-relaxed text-muted-foreground ${compact ? "hidden" : ""}`}>
             {result?.summary
               ? result.summary
               : hasDetections
@@ -189,7 +189,7 @@ export default function DetectionResult({
       {actions ? <div className="mt-6">{actions}</div> : null}
 
       {/* ── original two-column layout ── */}
-      <div className={`mt-8 grid gap-6 ${compact ? "lg:grid-cols-2" : "lg:grid-cols-[1.1fr_.9fr]"}`}>
+      <div className={`mt-8 grid gap-6 ${compact ? "" : "lg:grid-cols-[1.1fr_.9fr]"}`}>
         {compact ? null : <DetectionImage
           imageUrl={image}
           detections={detections}
@@ -206,7 +206,8 @@ export default function DetectionResult({
           }
         />}
 
-        <div className="space-y-4">
+        {/* the result page shows the photo, place and date at the top, so the facts are left out there */}
+        <div className={compact ? "hidden" : "space-y-4"}>
           {/* ── report facts ── */}
           <dl className="grid gap-3 text-sm">
             {reportId || result?.id ? (
@@ -315,8 +316,8 @@ export default function DetectionResult({
         onActiveChange={setActiveIndex}
       />
 
-      {/* ── NEW: charts section (only when detections exist) ── */}
-      {hasDetections && (sevData.length > 0 || typeData.length > 0) ? (
+      {/* ── charts (not on the result page, which has the damage table instead) ── */}
+      {!compact && hasDetections && (sevData.length > 0 || typeData.length > 0) ? (
         <div className="mt-8 grid gap-6 sm:grid-cols-2">
           {/* severity bar chart */}
           {sevData.length > 0 ? (

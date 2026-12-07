@@ -27,8 +27,10 @@ from api import api_app  # noqa: E402
 
 # ── a tiny ASGI client (so tests need no extra packages) ───────────────────
 
-def call(method, path, *, json_body=None, form=None, files=None, token=None, query=""):
+def call(method, path, *, json_body=None, form=None, files=None, token=None, query="", device=None):
     headers = [(b"host", b"testserver")]
+    if device:
+        headers.append((b"x-roadwatch-device", device.encode()))
     body = b""
     if token:
         headers.append((b"authorization", f"Bearer {token}".encode()))
@@ -207,3 +209,27 @@ def test_users_admin_only(tokens):
     assert call("GET", "/users", token=user)[0] == 403
     s, users = call("GET", "/users", token=admin)
     assert s == 200 and all("password_hash" not in u for u in users)
+
+
+def test_votes_confirm_dispute_and_sort(tokens):
+    admin, user = tokens
+    s, a = save_analysis(user, 18.52, 73.85, [POTHOLE], place="Vote Road A")
+    s, b = save_analysis(user, 18.60, 73.95, [CRACK], place="Vote Road B")
+    assert a["votes"] == {"confirms": 0, "disputes": 0, "mine": 0}
+    dev1, dev2 = "device-aaaaaaaaaaaaaaaa", "device-bbbbbbbbbbbbbbbb"
+    # signed-in user and two anonymous devices; one vote each, changing a vote replaces it
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": 1}, token=admin) == (200, {"confirms": 1, "disputes": 0, "mine": 1})
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": 1}, device=dev1)[1]["confirms"] == 2
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": -1}, device=dev1)[1] == {"confirms": 1, "disputes": 1, "mine": -1}
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": 1}, device=dev2)[1]["confirms"] == 2
+    assert call("POST", f"/reports/{b['id']}/vote", json_body={"value": -1}, device=dev2)[1]["disputes"] == 1
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": 0}, device=dev1)[1] == {"confirms": 2, "disputes": 0, "mine": 0}
+    # bad input
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": 5}, token=admin)[0] == 400
+    assert call("POST", f"/reports/{a['id']}/vote", json_body={"value": 1})[0] == 400          # no identity
+    assert call("POST", "/reports/nope/vote", json_body={"value": 1}, token=admin)[0] == 404
+    # list shows counts and this viewer's own vote; sorting by votes puts A first
+    s, page = call("GET", "/reports", query="sort=-votes&search=Vote%20Road", device=dev2)
+    assert [r["location"] for r in page["items"]] == ["Vote Road A", "Vote Road B"]
+    assert page["items"][0]["votes"] == {"confirms": 2, "disputes": 0, "mine": 1}
+    assert page["items"][1]["votes"]["mine"] == -1

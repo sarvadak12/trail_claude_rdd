@@ -4,7 +4,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import Header from "@/components/roadwatch/Header";
 import Footer from "@/components/roadwatch/Footer";
 import RoadPulseLine from "@/components/roadwatch/RoadPulseLine";
-import ReportCard from "@/components/roadwatch/ReportCard";
+import CommunityReportCard, { communityState } from "@/components/roadwatch/CommunityReportCard";
 import StateBlock from "@/components/roadwatch/StateBlock";
 import GlassSelect from "@/components/roadwatch/GlassSelect";
 import useApi from "@/hooks/useApi";
@@ -12,6 +12,13 @@ import { getRoadReports } from "@/services/api";
 import { DAMAGE_TYPES, formatNumber } from "@/lib/roadwatch";
 
 const PAGE_SIZE = 12;
+const SORT_OPTIONS = [
+  { value: "-created_at",        label: "Newest first" },
+  { value: "-votes",             label: "Most confirmed" },
+  { value: "road_quality_score", label: "Worst condition" },
+  { value: "created_at",         label: "Oldest first" },
+];
+const SORT_TABS = SORT_OPTIONS.slice(0, 3);
 // These map to quality_category values stored in road_reports
 const QUALITY_FILTERS = [
   { value: "Good",     label: "Good" },
@@ -183,7 +190,7 @@ function ReportsHero({
             value={sort === "-created_at" ? "" : sort}
             onChange={(v) => changeFilter(setSort)(v || "-created_at")}
             placeholder="Newest first"
-            options={[{ value: "created_at", label: "Oldest first" }]}
+            options={SORT_OPTIONS.filter((o) => o.value !== "-created_at")}
           />
         </motion.div>
 
@@ -237,6 +244,11 @@ export default function Reports() {
   };
 
   const canLoadMore = status === "success" && data && data.items.length >= PAGE_SIZE && data.hasMore !== false;
+  const [voteStates, setVoteStates] = useState({});
+  const states = records.map((r) => voteStates[r.id] ?? communityState(r.votes));
+  const verifiedCount = states.filter((x) => x === "verified").length;
+  const disputedCount = states.filter((x) => x === "disputed").length;
+  const onVoted = (id, votes) => setVoteStates((m) => ({ ...m, [id]: communityState(votes) }));
   const total = typeof data?.total === "number" ? data.total : null;
 
   return (
@@ -258,11 +270,43 @@ export default function Reports() {
       {/* ── report grid ── */}
       <main className="flex-1 px-5 pb-24 pt-10 sm:px-8 lg:px-[60px] lg:pb-32">
         <div className="mx-auto w-full max-w-7xl">
+          {/* community header */}
+          <div className="flex flex-wrap items-end justify-between gap-6 pb-5 pt-4">
+            <div>
+              <h2 className="panel-title font-semibold">Public reports</h2>
+              <p className="mt-1.5 text-[15px] text-muted-foreground">
+                Road damage reported by people, checked by people. Confirm what you see on your route.
+              </p>
+            </div>
+            <div className="grid w-full grid-cols-3 gap-2.5 sm:w-auto">
+              {[
+                [total ?? records.length, "reports so far"],
+                [verifiedCount, "community verified"],
+                [disputedCount, "disputed"],
+              ].map(([n, label]) => (
+                <div key={label} className="rounded-2xl border border-border bg-card px-4 py-2.5 sm:min-w-[118px]">
+                  <b className="block text-[22px] tracking-tight">{formatNumber(n)}</b>
+                  <span className="text-xs text-muted-foreground">{label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="mb-6 flex flex-wrap gap-1.5" role="tablist" aria-label="Sort reports">
+            {SORT_TABS.map((t) => (
+              <button key={t.value} type="button" role="tab" aria-selected={sort === t.value}
+                onClick={() => sort !== t.value && changeFilter(setSort)(t.value)}
+                className={`rounded-full border px-4 py-2 text-[13px] font-semibold transition-colors ${
+                  sort === t.value ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-primary/5"}`}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+
           {records.length ? (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="grid gap-[18px] sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {records.map((report, i) => (
-                  <ReportCard key={report.id || i} report={report} index={i} />
+                  <CommunityReportCard key={report.id || i} report={report} index={i} onVoted={onVoted} />
                 ))}
               </div>
 

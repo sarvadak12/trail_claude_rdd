@@ -29,6 +29,20 @@ export class ApiError extends Error {
   }
 }
 
+/** Random id this browser keeps, so visitors can vote once per report without an account. */
+function deviceId() {
+  try {
+    let id = window.localStorage.getItem("roadwatch_device");
+    if (!id) {
+      id = (window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`);
+      window.localStorage.setItem("roadwatch_device", id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 async function backendRequest(path, { method = "POST", formData, json, signal, query } = {}) {
   if (!API_CONFIGURED) {
     throw new ApiError(
@@ -39,6 +53,8 @@ async function backendRequest(path, { method = "POST", formData, json, signal, q
   const headers = { Accept: "application/json" };
   const token = getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
+  const device = deviceId();
+  if (device) headers["X-RoadWatch-Device"] = device;
   let body = formData;
   if (json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -129,7 +145,14 @@ function normalizeReport(row) {
     description: row.description ?? null,
     locationSource: row.location_source ?? null,
     isPublic: row.is_public ?? null,
-    reporterName: row.profiles?.full_name ?? null,
+    reporterName: row.profiles?.full_name ?? row.name ?? null,
+    address: row.location ?? null,
+    city: row.road_areas?.city ?? null,
+    votes: {
+      confirms: Number(row.votes?.confirms) || 0,
+      disputes: Number(row.votes?.disputes) || 0,
+      mine: Number(row.votes?.mine) || 0,
+    },
     reporterEmail: null,
     location: {
       name: row.road_areas?.road_name ?? row.location ?? null,
@@ -399,6 +422,11 @@ export async function getRoadReports(filters = {}) {
   const page = filters.page && filters.limit ? filters.page : 1;
   const { items, total } = await apiGet("/reports", { ...reportQuery(filters), limit, page });
   return { items: (items ?? []).map(normalizeReport), total: total ?? 0, hasMore: page * limit < (total ?? 0) };
+}
+
+/** value: 1 = confirm, -1 = dispute, 0 = take the vote back. Returns {confirms, disputes, mine}. */
+export async function voteOnReport(id, value) {
+  return backendRequest(`/api/reports/${encodeURIComponent(id)}/vote`, { method: "POST", json: { value } });
 }
 
 export async function getRoadReport(id) {

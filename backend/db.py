@@ -143,6 +143,15 @@ CREATE TABLE IF NOT EXISTS quality_history (
 );
 CREATE INDEX IF NOT EXISTS quality_history_area_idx ON quality_history (road_area_id, report_date);
 
+CREATE TABLE IF NOT EXISTS report_votes (
+  report_id  TEXT NOT NULL REFERENCES road_reports(id) ON DELETE CASCADE,
+  voter      TEXT NOT NULL,           -- "u:<user id>" when signed in, otherwise "d:<device id>"
+  value      INTEGER NOT NULL,        -- 1 = confirm, -1 = dispute
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (report_id, voter)
+);
+CREATE INDEX IF NOT EXISTS report_votes_report_idx ON report_votes (report_id);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -565,7 +574,7 @@ def _visible_clause(viewer: dict | None, alias: str = "r") -> tuple[str, list]:
     return f"{alias}.is_public = 1", []
 
 
-def _serialize_reports(conn, rows) -> list[dict]:
+def _serialize_reports(conn, rows, voter: str | None = None) -> list[dict]:
     """Rows shaped like the old Supabase query (report + profiles + road_areas + damage_detections)."""
     if not rows:
         return []
@@ -580,9 +589,22 @@ def _serialize_reports(conn, rows) -> list[dict]:
             "severity": d["severity"], "affected_area_ratio": d["affected_area_ratio"],
             "bbox": json.loads(d["bbox"] or "[0,0,0,0]"), "created_at": d["created_at"],
         })
+    votes: dict[str, dict] = {}
+    for v in conn.execute(
+        f"SELECT report_id, SUM(value = 1) AS c, SUM(value = -1) AS d FROM report_votes"
+        f" WHERE report_id IN ({marks}) GROUP BY report_id", ids
+    ).fetchall():
+        votes[v["report_id"]] = {"confirms": int(v["c"] or 0), "disputes": int(v["d"] or 0)}
+    mine: dict[str, int] = {}
+    if voter:
+        for v in conn.execute(
+            f"SELECT report_id, value FROM report_votes WHERE voter = ? AND report_id IN ({marks})", [voter] + ids
+        ).fetchall():
+            mine[v["report_id"]] = v["value"]
     out = []
     for r in rows:
         item = {k: r[k] for k in r.keys() if k not in ("full_name", "road_name", "city")}
+        item["votes"] = {**votes.get(r["id"], {"confirms": 0, "disputes": 0}), "mine": mine.get(r["id"], 0)}
         item["is_public"] = bool(r["is_public"])
         item["detections"] = json.loads(r["detections"] or "[]")
         item["profiles"] = {"full_name": r["full_name"]} if r["user_id"] else None
@@ -627,10 +649,15 @@ def list_reports(viewer: dict | None, f: dict) -> tuple[list[dict], int]:
 
     sort = (f.get("sort") or "-created_at").strip()
     col = sort.lstrip("-")
-    col = col if col in _SORTABLE else "created_at"
     direction = "DESC" if sort.startswith("-") or f.get("order") == "desc" else "ASC"
     if f.get("order") == "asc":
         direction = "ASC"
+    if col == "votes":   # community score: confirms minus disputes
+        order_expr = "(SELECT COALESCE(SUM(v.value), 0) FROM report_votes v WHERE v.report_id = r.id)"
+    else:
+        order_expr = f"r.{col if col in _SORTABLE else 'created_at'}"
+    if col == "road_quality_score":   # unrated reports go last either way
+        order_expr = f"(r.road_quality_score IS NULL) ASC, {order_expr}"
 
     limit = max(1, min(int(f.get("limit") or 50), 5000))
     page = max(1, int(f.get("page") or 1))
@@ -639,20 +666,43 @@ def list_reports(viewer: dict | None, f: dict) -> tuple[list[dict], int]:
             "SELECT COUNT(*) FROM road_reports r LEFT JOIN road_areas a ON a.id = r.road_area_id" + where_sql, params
         ).fetchone()[0]
         rows = conn.execute(
-            f"{_REPORT_SELECT}{where_sql} ORDER BY r.{col} {direction}, r.rowid {direction} LIMIT ? OFFSET ?",
+            f"{_REPORT_SELECT}{where_sql} ORDER BY {order_expr} {direction}, r.rowid {direction} LIMIT ? OFFSET ?",
             params + [limit, (page - 1) * limit],
         ).fetchall()
-        return _serialize_reports(conn, rows), total
+        return _serialize_reports(conn, rows, f.get("voter")), total
 
 
-def get_report(report_id: str, viewer: dict | None) -> dict:
+def get_report(report_id: str, viewer: dict | None, voter: str | None = None) -> dict:
     where, args = _visible_clause(viewer)
     with connect() as conn:
         rows = conn.execute(f"{_REPORT_SELECT} WHERE r.id = ? AND {where}", [report_id] + args).fetchall()
-        items = _serialize_reports(conn, rows)
+        items = _serialize_reports(conn, rows, voter)
     if not items:
         raise DBError("Report not found.", 404)
     return items[0]
+
+
+def vote_report(report_id: str, viewer: dict | None, voter: str | None, value) -> dict:
+    """Confirm (1), dispute (-1) or clear (0) a vote. One vote per person (or device) per report."""
+    if not voter:
+        raise DBError("Could not identify the voter.", 400)
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        raise DBError("Vote must be 1, -1 or 0.")
+    if value not in (1, -1, 0):
+        raise DBError("Vote must be 1, -1 or 0.")
+    get_report(report_id, viewer)   # 404 unless the viewer can see this report
+    with connect() as conn:
+        if value == 0:
+            conn.execute("DELETE FROM report_votes WHERE report_id = ? AND voter = ?", [report_id, voter])
+        else:
+            conn.execute(
+                "INSERT INTO report_votes (report_id, voter, value, created_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(report_id, voter) DO UPDATE SET value = excluded.value, created_at = excluded.created_at",
+                [report_id, voter, value, now()],
+            )
+    return get_report(report_id, viewer, voter)["votes"]
 
 
 def delete_report(report_id: str, viewer: dict | None) -> str | None:

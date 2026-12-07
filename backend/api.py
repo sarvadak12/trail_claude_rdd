@@ -132,6 +132,14 @@ def _store_image(raw: bytes, report_id: str) -> str:
     return f"/uploads/reports/{name}"
 
 
+def voter_key(request: Request, viewer: dict | None) -> str | None:
+    """Signed-in users vote as themselves; visitors by a random device id the browser keeps."""
+    if viewer:
+        return f"u:{viewer['id']}"
+    device = (request.headers.get("x-roadwatch-device") or "").strip()
+    return f"d:{device[:64]}" if len(device) >= 16 else None
+
+
 def _flag(value) -> bool:
     return str(value).lower() in ("1", "true", "yes")
 
@@ -146,6 +154,7 @@ async def reports(request: Request):
                                           "damage_type", "page", "limit", "sort", "order")}
         filters["has_location"] = _flag(q.get("has_location"))
         filters["mine"] = _flag(q.get("mine"))
+        filters["voter"] = voter_key(request, viewer)
         items, total = db.list_reports(viewer, filters)
         return ok({"items": [with_urls(request, r) for r in items], "total": total})
 
@@ -204,7 +213,15 @@ async def report_detail(request: Request):
         return ok({"ok": True})
     if request.method == "PATCH":
         return ok(with_urls(request, db.update_report(rid, viewer, await body_json(request))))
-    return ok(with_urls(request, db.get_report(rid, viewer)))
+    return ok(with_urls(request, db.get_report(rid, viewer, voter_key(request, viewer))))
+
+
+@guarded
+async def report_vote(request: Request):
+    viewer = current_user(request)
+    body = await body_json(request)
+    votes = db.vote_report(request.path_params["report_id"], viewer, voter_key(request, viewer), body.get("value"))
+    return ok(votes)
 
 
 @guarded
@@ -251,6 +268,7 @@ routes = [
     Route("/auth/password", password, methods=["POST"]),
     Route("/reports", reports, methods=["GET", "POST"]),
     Route("/reports/{report_id}", report_detail, methods=["GET", "PATCH", "DELETE"]),
+    Route("/reports/{report_id}/vote", report_vote, methods=["POST"]),
     Route("/detections", detections, methods=["GET"]),
     Route("/road-areas", areas, methods=["GET"]),
     Route("/road-areas/{area_id}", area_detail, methods=["GET"]),

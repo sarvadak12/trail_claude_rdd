@@ -13,6 +13,7 @@ export default function DownloadReportButton({
   compact = false,
   label = "Download Report",
   className = "",
+  outline = false, // secondary style, for pages where another button is the main action
 }) {
   const [busy, setBusy] = useState(null); // null | "pdf" | "json"
   const [error, setError] = useState(null);
@@ -44,7 +45,11 @@ export default function DownloadReportButton({
         type="button"
         onClick={() => run("pdf")}
         disabled={busy !== null}
-        className={`inline-flex items-center justify-center gap-2 rounded-full bg-primary font-semibold text-primary-foreground transition hover:scale-[1.02] disabled:opacity-60 ${sizing}`}
+        className={`inline-flex items-center justify-center gap-2 rounded-full border font-semibold transition disabled:opacity-60 ${
+          outline
+            ? "border-primary/40 text-primary hover:bg-primary/5"
+            : "border-transparent bg-primary text-primary-foreground hover:scale-[1.02]"
+        } ${sizing}`}
       >
         {busy === "pdf" ? (
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

@@ -133,6 +133,19 @@
 }
 
 @layer components {
+  /* headings inside cards: the global h2 size is meant for page sections */
+  .card-title {
+    font-size: 1.125rem !important;
+    line-height: 1.4 !important;
+    letter-spacing: -0.01em;
+    font-weight: 600 !important;
+  }
+  .panel-title {
+    font-size: 1.75rem !important;
+    line-height: 1.15 !important;
+    letter-spacing: -0.02em;
+  }
+
   .section-subtitle {
     font-size: 22px !important;
     font-weight: 400 !important;

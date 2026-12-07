@@ -160,7 +160,7 @@ export default function DetectionResult({
               </span>
             ) : null}
           </div>
-          <h2 id="report-heading" className="mt-3 text-3xl font-medium tracking-[-.03em] sm:text-4xl">
+          <h2 id="report-heading" className="panel-title mt-3">
             {hasDetections
               ? `${detections.length} ${detections.length === 1 ? "detection" : "detections"} found`
               : "Analysis complete"}

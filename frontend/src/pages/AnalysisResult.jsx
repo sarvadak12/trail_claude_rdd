@@ -72,16 +72,16 @@ function ResultView({ session }) {
     reportModelFromAnalysis({ reportId, analyzedAt, analysis: result, location: confirmedLoc, placeName, imageName: file?.name, saved });
 
   return (
-    <PageShell>
+    <PageShell className="lg:!pt-32">
       {/* minimal header: the score, photo and location below say the rest */}
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-medium tracking-[-.02em] sm:text-3xl">Analysis result</h1>
         <div className="flex flex-wrap items-center gap-3">
-          <DownloadReportButton showJson getModel={getDownloadModel} getImage={() => file} />
+          <DownloadReportButton outline getModel={getDownloadModel} getImage={() => file} />
           <button
             type="button"
             onClick={analyzeAnother}
-            className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition hover:scale-[1.02]"
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-transparent bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition hover:scale-[1.02]"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             Analyze another photo
@@ -90,7 +90,7 @@ function ResultView({ session }) {
       </header>
 
       {/* output image | score meter + location */}
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,.85fr)]">
+      <div className="mt-8 grid items-stretch gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
         <div className="rounded-[28px] border border-white/60 bg-card/80 p-5 shadow-sm backdrop-blur-md sm:p-6">
           <AnnotatedImage
             src={imageUrl}
@@ -103,10 +103,11 @@ function ResultView({ session }) {
             onActiveType={setActiveType}
           />
         </div>
-        <div className="space-y-6">
+        {/* right column fills the image card's height, so both columns end on the same line */}
+        <div className="flex flex-col gap-6">
           {result.qualityScore != null ? <ConditionCard result={result} /> : null}
-          <section aria-labelledby="damage-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
-            <h2 id="damage-heading" className="text-lg font-semibold tracking-tight">Damage found</h2>
+          <section aria-labelledby="damage-heading" className="flex-1 rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+            <h2 id="damage-heading" className="card-title">Damage found</h2>
             <p className="mt-1 text-sm text-muted-foreground">Point at a row to highlight it on the photo.</p>
             <div className="mt-4">
               <DamageTable detections={result.detections} activeType={activeType} onActiveType={setActiveType} />

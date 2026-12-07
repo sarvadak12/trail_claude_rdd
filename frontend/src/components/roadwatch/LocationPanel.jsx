@@ -60,7 +60,7 @@ export default function LocationPanel({
     const show = (v) => (typeof v === "number" ? v.toFixed(6) : v ?? "");
     return (
       <section aria-labelledby="location-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
-        <h2 id="location-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 id="location-heading" className="card-title flex items-center gap-2">
           Location
           <Lock className="h-4 w-4 text-muted-foreground" aria-label="locked" />
         </h2>
@@ -87,7 +87,7 @@ export default function LocationPanel({
 
   return (
     <section aria-labelledby="location-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
-      <h2 id="location-heading" className="text-lg font-semibold tracking-tight">Location</h2>
+      <h2 id="location-heading" className="card-title">Location</h2>
       <p aria-live="polite" className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
         {source.busy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

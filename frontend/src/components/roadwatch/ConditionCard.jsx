@@ -11,7 +11,7 @@ export default function ConditionCard({ result }) {
   const counts = result?.severitySummary || {};
   const total = result?.detections?.length ?? 0;
   return (
-    <section aria-labelledby="condition-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+    <section aria-labelledby="condition-heading" className="rw-card rounded-[28px] p-6 sm:p-7">
       <h2 id="condition-heading" className="card-title">Road condition</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {total ? `${total} ${total === 1 ? "defect" : "defects"} found in this photo` : "No damage found in this photo"}

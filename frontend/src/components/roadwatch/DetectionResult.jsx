@@ -144,7 +144,7 @@ export default function DetectionResult({
       initial={reduce ? false : { opacity: 0, y: 18 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      className="mt-10 rounded-[28px] border border-white/60 bg-card/80 p-6 text-card-foreground shadow-sm backdrop-blur-md sm:p-8"
+      className="mt-10 rw-card rounded-[28px] p-6 text-card-foreground sm:p-8"
     >
       {/* ── original header ── */}
       <div className="flex flex-wrap items-end justify-between gap-5">

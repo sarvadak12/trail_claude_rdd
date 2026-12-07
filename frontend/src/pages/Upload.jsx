@@ -284,7 +284,7 @@ export default function Upload() {
 
         <div className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {/* Photo */}
-          <div className="rounded-[28px] border border-white/60 bg-card/80 p-5 text-card-foreground shadow-sm backdrop-blur-md sm:p-6">
+          <div className="rw-card rounded-[28px] p-5 text-card-foreground sm:p-6">
             <input
               id="road-image-input"
               type="file"

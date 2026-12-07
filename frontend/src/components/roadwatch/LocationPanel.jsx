@@ -59,7 +59,7 @@ export default function LocationPanel({
   if (locked) {
     const show = (v) => (typeof v === "number" ? v.toFixed(6) : v ?? "");
     return (
-      <section aria-labelledby="location-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+      <section aria-labelledby="location-heading" className="rw-card rounded-[28px] p-6 sm:p-7">
         <h2 id="location-heading" className="card-title flex items-center gap-2">
           Location
           <Lock className="h-4 w-4 text-muted-foreground" aria-label="locked" />
@@ -86,7 +86,7 @@ export default function LocationPanel({
   const searching = addressSearch === "searching";
 
   return (
-    <section aria-labelledby="location-heading" className="rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+    <section aria-labelledby="location-heading" className="rw-card rounded-[28px] p-6 sm:p-7">
       <h2 id="location-heading" className="card-title">Location</h2>
       <p aria-live="polite" className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
         {source.busy ? (

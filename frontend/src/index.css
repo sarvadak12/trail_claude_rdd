@@ -133,6 +133,19 @@
 }
 
 @layer components {
+  /* Framed card for the upload and result pages: a soft green gradient border,
+     a light inner highlight and a tinted shadow. */
+  .rw-card {
+    border: 2px solid transparent;
+    background:
+      linear-gradient(hsl(var(--card)), hsl(var(--card))) padding-box,
+      linear-gradient(145deg, hsl(var(--primary) / 0.65), hsl(var(--primary) / 0.14) 45%, hsl(var(--primary) / 0.5)) border-box;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.7),
+      0 1px 2px hsl(var(--primary) / 0.06),
+      0 18px 40px -22px hsl(var(--primary) / 0.35);
+  }
+
   /* headings inside cards: the global h2 size is meant for page sections */
   .card-title {
     font-size: 1.125rem !important;

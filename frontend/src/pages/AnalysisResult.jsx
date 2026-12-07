@@ -91,7 +91,7 @@ function ResultView({ session }) {
 
       {/* output image | score meter + location */}
       <div className="mt-8 grid items-stretch gap-6 lg:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)]">
-        <div className="rounded-[28px] border border-white/60 bg-card/80 p-5 shadow-sm backdrop-blur-md sm:p-6">
+        <div className="rw-card rounded-[28px] p-5 sm:p-6">
           <AnnotatedImage
             src={imageUrl}
             width={result.imageWidth}
@@ -106,7 +106,7 @@ function ResultView({ session }) {
         {/* right column fills the image card's height, so both columns end on the same line */}
         <div className="flex flex-col gap-6">
           {result.qualityScore != null ? <ConditionCard result={result} /> : null}
-          <section aria-labelledby="damage-heading" className="flex-1 rounded-[28px] border border-white/60 bg-card/80 p-6 shadow-sm backdrop-blur-md sm:p-7">
+          <section aria-labelledby="damage-heading" className="flex-1 rw-card rounded-[28px] p-6 sm:p-7">
             <h2 id="damage-heading" className="card-title">Damage found</h2>
             <p className="mt-1 text-sm text-muted-foreground">Point at a row to highlight it on the photo.</p>
             <div className="mt-4">

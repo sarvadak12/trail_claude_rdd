@@ -11,6 +11,22 @@ export default function Header({ solid = false }) {
   const onHome = pathname === "/";
   const [isOverHero, setIsOverHero] = useState(!solid);
   const [activeSection, setActiveSection] = useState("");
+  const [hidden, setHidden] = useState(false); // slides away while scrolling down
+
+  // Hide the logo and menu when the page scrolls down, bring them back on any scroll up
+  // (and always near the top), so they don't sit over the content being read.
+  useEffect(() => {
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y < 80) setHidden(false);
+      else if (y > lastY + 6) setHidden(true);
+      else if (y < lastY - 6) setHidden(false);
+      if (Math.abs(y - lastY) > 6) lastY = y;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     if (solid || !onHome) {
@@ -46,7 +62,12 @@ export default function Header({ solid = false }) {
   const initial = (user?.full_name || user?.email || "R").trim().charAt(0).toUpperCase();
 
   return (
-    <header className="fixed inset-x-0 top-0 z-50 px-5 sm:px-8 lg:px-0">
+    <header
+      onFocusCapture={() => setHidden(false)}
+      className={`fixed inset-x-0 top-0 z-50 px-5 transition-transform duration-300 ease-out motion-reduce:transition-none sm:px-8 lg:px-0 ${
+        hidden ? "-translate-y-full" : "translate-y-0"
+      }`}
+    >
       <div className="mx-auto flex w-full max-w-7xl items-center justify-between py-5 lg:max-w-none lg:px-[60px]">
         <Link
           to="/"

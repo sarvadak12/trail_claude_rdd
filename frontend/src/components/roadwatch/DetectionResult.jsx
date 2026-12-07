@@ -106,6 +106,7 @@ export default function DetectionResult({
   location = null, // confirmed location only: { lat, lng, source, accuracy }
   actions = null,
   children = null,
+  compact = false, // the Upload page shows the output image and the meter itself
 }) {
   const reduce = useReducedMotion();
   const [activeIndex, setActiveIndex] = useState(null);   // defect in focus: links photo, list and breakdown
@@ -188,8 +189,8 @@ export default function DetectionResult({
       {actions ? <div className="mt-6">{actions}</div> : null}
 
       {/* ── original two-column layout ── */}
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1.1fr_.9fr]">
-        <DetectionImage
+      <div className={`mt-8 grid gap-6 ${compact ? "lg:grid-cols-2" : "lg:grid-cols-[1.1fr_.9fr]"}`}>
+        {compact ? null : <DetectionImage
           imageUrl={image}
           detections={detections}
           showBoxes={!annotated}
@@ -203,7 +204,7 @@ export default function DetectionResult({
               ? { width: result.imageWidth, height: result.imageHeight }
               : null
           }
-        />
+        />}
 
         <div className="space-y-4">
           {/* ── report facts ── */}
@@ -256,7 +257,7 @@ export default function DetectionResult({
           </dl>
 
           {/* ── road condition meter + severity counts ── */}
-          {hasQualityData ? (
+          {hasQualityData && !compact ? (
             <div className="rounded-[16px] border border-border/60 px-4 py-4 space-y-3">
               <p className="text-xs text-muted-foreground">Road condition</p>
               <ConditionMeter score={quality_score} category={quality_category} />
@@ -264,7 +265,7 @@ export default function DetectionResult({
             </div>
           ) : null}
 
-          {/* ── original detection list ── */}
+        {compact ? null : (
           <DetectionList
             detections={detections}
             activeIndex={activeIndex}
@@ -276,7 +277,17 @@ export default function DetectionResult({
             }
             emptyText="Nothing in this image was flagged as road damage. Try another image, or report the road so the location is recorded."
           />
+        )}
         </div>
+        {compact ? (
+          <DetectionList
+            detections={detections}
+            activeIndex={activeIndex}
+            onActiveChange={setActiveIndex}
+            heading="Detected damage"
+            emptyText="Nothing in this image was flagged as road damage."
+          />
+        ) : null}
       </div>
 
       {/* ── recommendations: only what the service returned ── */}

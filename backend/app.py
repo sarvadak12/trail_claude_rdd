@@ -6,7 +6,9 @@ Run:
     python app.py
 
 Optional environment variables:
-    ROADWATCH_MODEL  path to weights     (default best.pt)
+    ROADWATCH_MODEL      detection weights     (default best.pt)
+    ROADWATCH_SEG_MODEL  segmentation weights  (default seg.pt, if that file exists)
+    ROADWATCH_SEG_EXTRA_CONF  min confidence for outlines that match no detection (default 0.5)
     ROADWATCH_CONF   confidence cut-off  (default 0.25)
     ROADWATCH_IOU    NMS IoU threshold   (default 0.5)
 
@@ -20,13 +22,19 @@ from ultralytics import YOLO
 from PIL import Image, ImageOps
 import io, logging, os
 
-from scoring import assess, SCORING_VERSION
+from scoring import assess, detection_severity, SCORING_VERSION
+from segmentation import attach, polygon_area, simplify
 from api import api_app, UPLOAD_DIR   # accounts, reports, road history (SQLite)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 log = logging.getLogger("roadwatch")
 
 MODEL_PATH = os.getenv("ROADWATCH_MODEL", "best.pt")
+# Optional YOLO segmentation model: adds each defect's outline and measures its real area.
+SEG_MODEL_PATH = os.getenv("ROADWATCH_SEG_MODEL") or ("seg.pt" if os.path.exists("seg.pt") else None)
+# The detector decides what is damage; segmentation adds the outline. An outline that overlaps no
+# detection is only shown when the segmentation model is at least this confident on its own.
+SEG_EXTRA_CONF = float(os.getenv("ROADWATCH_SEG_EXTRA_CONF", "0.5"))
 # Detections below this confidence are ignored. 0.25 is the Ultralytics default;
 # tune it with the F1-confidence curve (F1_curve.png) from your training run.
 # 0.10 (the old value) let through many false positives that dragged scores down.
@@ -53,6 +61,23 @@ except Exception as exc:
     log.error("Failed to load model: %s", exc)
     raise
 
+seg_model = None
+if SEG_MODEL_PATH:
+    try:
+        seg_model = YOLO(SEG_MODEL_PATH)
+        log.info("Segmentation model loaded from %s. Classes: %s", SEG_MODEL_PATH, list(seg_model.names.values()))
+    except Exception as exc:
+        log.warning("Segmentation model %s could not be loaded (%s); continuing with boxes only.", SEG_MODEL_PATH, exc)
+        seg_model = None
+
+
+def _polygons(result):
+    """Normalised outlines from a YOLO segmentation result (empty when it has no masks)."""
+    masks = getattr(result, "masks", None)
+    if masks is None:
+        return []
+    return [simplify(p.tolist() if hasattr(p, "tolist") else p) for p in masks.xyn]
+
 # Scoring (quality score, category, severity) lives in scoring.py.
 
 # ── endpoints ───────────────────────────────────────────────────────────────
@@ -65,6 +90,7 @@ def health():
         "classes": list(model.names.values()),
         "conf_threshold": CONF_THRESHOLD,
         "scoring_version": SCORING_VERSION,
+        "segmentation_model": SEG_MODEL_PATH if seg_model is not None else None,
     }
 
 @app.post("/predict")
@@ -84,6 +110,7 @@ async def predict(image: UploadFile = File(...)):
     results = model.predict(source=pil, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD,
                             imgsz=640, verbose=False)
     r = results[0]
+    own_polygons = _polygons(r)   # set when the detection model is itself a segmentation model
 
     detections = []
     for box in r.boxes:
@@ -95,6 +122,7 @@ async def predict(image: UploadFile = File(...)):
         area    = (xywhn[2] * xywhn[3])          # fraction of image area
 
         detections.append({
+            "bbox_area_ratio":   round(area, 4),
             "class_id":          cls_id,
             "class_name":        name,
             "confidence":        round(conf, 4),
@@ -102,6 +130,31 @@ async def predict(image: UploadFile = File(...)):
             "bbox":              [round(v, 4) for v in xywhn],   # normalised
             "bbox_pixel":        [round(v, 1) for v in xyxy],    # pixel
         })
+        if len(own_polygons) == len(r.boxes):
+            detections[-1]["polygon"] = own_polygons[len(detections) - 1]
+
+    # Separate segmentation model: run it and give each detection the outline that overlaps it.
+    segments = []
+    if seg_model is not None:
+        rs = seg_model.predict(source=pil, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, imgsz=640, verbose=False)[0]
+        polys = _polygons(rs)
+        for k, box in enumerate(rs.boxes):
+            if k >= len(polys) or len(polys[k]) < 3:
+                continue
+            segments.append({
+                "class_name": seg_model.names[int(box.cls[0])],
+                "confidence": round(float(box.conf[0]), 4),
+                "polygon": polys[k],
+            })
+        segments = [s for s in attach(detections, segments) if s["confidence"] >= SEG_EXTRA_CONF]
+
+    # With an outline, the damaged area is the outline's area, not the (larger) box area.
+    for d in detections:
+        if d.get("polygon"):
+            d["affected_area_ratio"] = round(min(polygon_area(d["polygon"]), d["bbox_area_ratio"]), 4)
+    for seg in segments:
+        seg["affected_area_ratio"] = round(polygon_area(seg["polygon"]), 4)
+        seg["severity"] = detection_severity(seg["class_name"], seg["affected_area_ratio"])
 
     assessment = assess(detections)
     for d, sev in zip(detections, assessment["severities"]):
@@ -153,6 +206,8 @@ async def predict(image: UploadFile = File(...)):
         "damage_type_summary": type_counts,
         "summary":         summary,
         "recommendations": assessment["recommendations"],
+        "segments":        segments,              # outlines that matched no detection box
+        "segmentation_model": SEG_MODEL_PATH if seg_model is not None else None,
         "image_width":     orig_w,
         "image_height":    orig_h,
     }

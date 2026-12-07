@@ -45,6 +45,19 @@ folder are created the first time the backend starts.
 
 These are the validation metrics stored inside `backend/best.pt`.
 
+### Segmentation model (optional outlines)
+
+| Item | Value |
+|---|---|
+| File | `backend/seg.pt` (loaded automatically when present) |
+| Architecture | YOLO26n-seg (Ultralytics 8.4.180), same 5 classes |
+| Box mAP@0.5 / mask mAP@0.5 | 0.275 / 0.286 |
+
+The detection model decides what counts as damage. The segmentation model adds the exact outline
+of each detected defect, which is drawn on the output image and used to measure the damaged area
+(outline area instead of box area) for the quality score. Outlines that overlap no detection are only
+shown when the segmentation model is at least 50 % confident (`ROADWATCH_SEG_EXTRA_CONF`).
+
 Inference uses a confidence threshold of **0.25** and an NMS IoU of 0.5. You can change both without editing code (see "Run it" below). For the best threshold, pick the confidence where your training run's `F1_curve.png` peaks.
 
 ## Quality score: Road Condition Index (RCI-v2.0)

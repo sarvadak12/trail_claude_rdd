@@ -211,6 +211,20 @@
   from { top: -4px; }
   to { top: 100%; }
 }
+/* Upload page: scan overlay on the photo while it is analysed */
+.rw-scan-band { animation: rw-scan-sweep 1.8s cubic-bezier(.45,.05,.55,.95) infinite; }
+@keyframes rw-scan-sweep {
+  0% { top: -38%; }
+  100% { top: 100%; }
+}
+.rw-ping { animation: rw-ping 1.2s cubic-bezier(0, 0, .2, 1) infinite; }
+@keyframes rw-ping {
+  75%, 100% { transform: scale(2.2); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-scan-band { animation: none; top: 30%; }
+  .rw-ping { animation: none; }
+}
 @keyframes rw-pop {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }

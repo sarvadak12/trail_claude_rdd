@@ -1,10 +1,12 @@
 /**
  * Location helpers for the RoadWatch upload flow.
  *
- * Nothing in here talks to a server. Coordinates only ever come from one of:
+ * Coordinates only ever come from one of:
+ *   - GPS EXIF metadata read locally from the chosen image file (the file never leaves the browser)
  *   - the browser Geolocation API (after an explicit click)
- *   - GPS EXIF metadata read locally from the chosen image file
  *   - coordinates the user typed in
+ * The only network call is the optional area-name lookup (OpenStreetMap Nominatim), which sends
+ * the coordinates alone; the upload page says so wherever it is used.
  */
 
 /* ───────────────────────── Sources (match the DB comments) ─────────────── */
@@ -19,6 +21,11 @@ export const LOCATION_SOURCES = {
     label: "Image metadata (EXIF GPS)",
     short: "Image metadata",
     authenticity: "exif_unverified",
+  },
+  photo_ocr: {
+    label: "Text printed on the photo (OCR)",
+    short: "Photo text",
+    authenticity: "ocr_unverified",
   },
   manual_location: {
     label: "Entered manually",
@@ -249,4 +256,47 @@ export async function suggestPlaceName(lat, lng, signal) {
   if (!response.ok) throw new Error("The place-name lookup failed.");
   const json = await response.json();
   return typeof json?.display_name === "string" ? json.display_name : null;
+}
+
+/**
+ * Area and city for a pair of coordinates, e.g. { area: "FC Road, Shivajinagar", city: "Pune" }.
+ * Sends only the coordinates to OpenStreetMap Nominatim. Returns null when nothing is found.
+ */
+export async function lookupArea(lat, lng, signal) {
+  const response = await fetch(
+    `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=17&addressdetails=1`,
+    { headers: { "Accept-Language": "en" }, signal }
+  );
+  if (!response.ok) throw new Error("The area lookup failed.");
+  const json = await response.json();
+  if (!json || json.error) return null;
+  const a = json.address || {};
+  const area = [...new Set([a.road || a.pedestrian || a.highway, a.neighbourhood || a.suburb || a.quarter || a.village].filter(Boolean))].join(", ");
+  const city = a.city || a.town || a.municipality || a.county || a.state_district || a.state || "";
+  if (!area && !city) return null;
+  return { area, city };
+}
+
+/**
+ * Coordinates for a typed address, e.g. "Shop 4, FC Road, Shivajinagar, Pune 411005".
+ * Sends only the address text to OpenStreetMap Nominatim. Returns null when nothing matches.
+ */
+export async function geocodeAddress(query, signal) {
+  const q = String(query || "").trim();
+  if (q.length < 4) return null;
+  const response = await fetch(
+    `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1&addressdetails=1`,
+    { headers: { "Accept-Language": "en" }, signal }
+  );
+  if (!response.ok) throw new Error("The address lookup failed.");
+  const results = await response.json();
+  const hit = Array.isArray(results) ? results[0] : null;
+  if (!hit) return null;
+  const lat = Number(hit.lat);
+  const lng = Number(hit.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const a = hit.address || {};
+  const area = [...new Set([a.road || a.pedestrian, a.neighbourhood || a.suburb || a.quarter || a.village].filter(Boolean))].join(", ");
+  const city = a.city || a.town || a.municipality || a.county || a.state_district || a.state || "";
+  return { lat, lng, area, city };
 }

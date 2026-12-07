@@ -167,8 +167,18 @@ export function normalizeDetection(value, index = 0) {
     confidence: num(source.confidence ?? null),
     severity: source.severity ?? null,
     box: toBox(box),
+    polygon: toPolygon(source.polygon),
     raw: source,
   };
+}
+
+/** Segmentation outline as normalised [[x, y], ...] (0..1), or null. */
+function toPolygon(value) {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const points = value
+    .map((p) => (Array.isArray(p) && p.length >= 2 ? [Number(p[0]), Number(p[1])] : null))
+    .filter((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  return points.length >= 3 ? points : null;
 }
 
 /**
@@ -197,6 +207,16 @@ export function normalizeAnalysis(payload) {
     status: body.status ?? null,
     annotatedImageUrl: body.annotated_image_url ?? body.result_image_url ?? null,
     detections,
+    segments: (Array.isArray(body.segments) ? body.segments : [])
+      .map((s) => ({
+        label: s?.class_name ?? s?.damage_type ?? null,
+        type: s?.class_name ?? s?.damage_type ?? null,
+        confidence: num(s?.confidence),
+        severity: s?.severity ?? null,
+        polygon: toPolygon(s?.polygon),
+      }))
+      .filter((s) => s.polygon),
+    segmentationModel: body.segmentation_model ?? null,
     count: num(body.count) ?? rawDetections.length,
     summary: body.summary ?? null,
     qualityScore,

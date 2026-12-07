@@ -482,7 +482,7 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
     has_coords = valid_coords(lat, lng)
     source = _text(data.get("location_source")) or ("manual_location" if has_coords else "location_unavailable")
     authenticity = (
-        {"browser_gps": "verified_gps", "exif_gps": "exif_unverified"}.get(source, "manual_unverified")
+        {"browser_gps": "verified_gps", "exif_gps": "exif_unverified", "photo_ocr": "ocr_unverified"}.get(source, "manual_unverified")
         if has_coords else "no_location"
     )
     ts = now()

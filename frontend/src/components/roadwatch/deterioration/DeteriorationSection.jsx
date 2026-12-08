@@ -7,10 +7,12 @@ import RoadProfile from "@/components/roadwatch/deterioration/RoadProfile";
 import SegmentHistory from "@/components/roadwatch/deterioration/SegmentHistory";
 import useApi from "@/hooks/useApi";
 import { getDeterioration } from "@/services/api";
+import EXAMPLES from "@/content/exampleSegments.json";
 import { REPAIR_LINE, colorOf, fmtMonth, groupSegments, roadMonths, scoreAt, segLabel, segmentCount } from "@/lib/segments";
 
 const ease = [0.22, 1, 0.36, 1];
 const plural = (n) => `${n} ${n === 1 ? "segment" : "segments"}`;
+const areaLabel = (a) => `Area: ${a.zone}${a.sample ? " (example)" : ""} · ${plural(segmentCount(a))}`;
 const CARD = "rounded-[28px] bg-card p-6 text-card-foreground shadow-[0_1px_0_hsl(var(--border)),0_24px_60px_-40px_hsl(var(--primary)/.45)] sm:p-7";
 const LIGHT_TRIGGER = "rounded-full border border-border bg-card/70 backdrop-blur-md px-5 py-3 text-sm font-semibold text-foreground shadow-[0_8px_24px_-16px_hsl(var(--primary)/.5)] hover:border-primary/40";
 
@@ -19,13 +21,16 @@ const LIGHT_TRIGGER = "rounded-full border border-border bg-card/70 backdrop-blu
    Used on the Road history page and on /deterioration-tracking. Data: GET /api/deterioration. */
 export default function DeteriorationSection({ showHeading = true }) {
   const { status, data, error, reload } = useApi(() => getDeterioration(), []);
-  const areas = useMemo(() => groupSegments(data?.segments || []), [data]);
+  // real segments from the database first, then the example roads that always ship with the site
+  const areas = useMemo(() => groupSegments([...(data?.segments || []), ...EXAMPLES]), [data]);
   const [zone, setZone] = useState("");
   const [roadName, setRoadName] = useState("");
   const [segId, setSegId] = useState(null);
   const historyRef = useRef(null);
 
-  const area = areas.find((a) => a.zone === zone) || areas[0];
+  // open on live data once it has a few segments; until then on the example roads
+  const start = areas.find((a) => !a.sample && segmentCount(a) >= 3) || areas.find((a) => a.sample) || areas[0];
+  const area = areas.find((a) => a.key === zone) || start;
   const road = area?.roads.find((r) => r.road === roadName) || area?.roads[0];
   const segs = road?.segments || [];
   const seg = segs.find((s) => s.id === segId) || null;
@@ -51,10 +56,10 @@ export default function DeteriorationSection({ showHeading = true }) {
             className="min-w-[260px]"
             triggerClassName={LIGHT_TRIGGER}
             aria-label="Area"
-            value={area?.zone === areas[0]?.zone ? "" : area?.zone}
-            onChange={(v) => { setZone(v || areas[0].zone); setRoadName(""); }}
-            placeholder={`Area: ${areas[0].zone} · ${plural(segmentCount(areas[0]))}`}
-            options={areas.slice(1).map((a) => ({ value: a.zone, label: `Area: ${a.zone} · ${plural(segmentCount(a))}` }))}
+            value={area?.key === start?.key ? "" : area?.key}
+            onChange={(v) => { setZone(v || start.key); setRoadName(""); }}
+            placeholder={areaLabel(start)}
+            options={areas.filter((a) => a.key !== start.key).map((a) => ({ value: a.key, label: areaLabel(a) }))}
           />
           {area.roads.map((r) => {
             const on = r.road === road.road;
@@ -71,6 +76,12 @@ export default function DeteriorationSection({ showHeading = true }) {
           })}
         </div>
       )}
+      {status === "error" && (
+        <p className="mb-4 text-[13px] text-muted-foreground">
+          Could not load live reports ({error?.message || "backend offline"}); showing the example roads.{" "}
+          <button type="button" onClick={reload} className="font-semibold underline">Retry</button>
+        </p>
+      )}
       {!road ? (
         <StateBlock status={status} error={error} onRetry={reload}
           emptyTitle="No road segments yet."
@@ -79,7 +90,10 @@ export default function DeteriorationSection({ showHeading = true }) {
         <>
           <div className="grid gap-5 lg:grid-cols-[1.2fr_.8fr]">
             <motion.div className={CARD} initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.5, ease }}>
-              <p className="seg-subtitle">{area.zone} · {road.road}, {segs.length} {segs.length === 1 ? "segment" : "segments"}</p>
+              <p className="seg-subtitle">
+                {area.zone} · {road.road}, {segs.length} {segs.length === 1 ? "segment" : "segments"}
+                {area.sample && <span className="ml-2 rounded-full bg-secondary px-2 py-0.5 align-middle text-[11px] font-semibold">Example data</span>}
+              </p>
               <p className="mt-1 text-[13px] text-muted-foreground">Each dot is a 100 m segment, coloured by its condition today. Click a dot.</p>
               <div className="mt-4">
                 <SegmentMap area={area} roadName={road.road} selectedId={segId} onSelectSegment={pickSegment} onSelectRoad={setRoadName} />

@@ -1,10 +1,10 @@
 """
 Demo public reports for RoadWatch (for presentations and screenshots).
 
-    python seed_demo.py            add the demo data:
-                                     - 8 public reports with photos and community votes
-                                     - 4 roads (Kothrud, Baner, Shivajinagar) cut into 100 m segments,
-                                       with reports from June to December, for Deterioration tracking
+    python seed_demo.py            add 8 public demo reports with photos and community votes
+    python seed_demo.py --series   also add 4 roads cut into 100 m segments with reports Jun-Dec
+                                   (not needed: the Road history page always shows these example roads,
+                                   from frontend/src/content/exampleSegments.json)
     python seed_demo.py --remove   delete all demo data again
 
 Safe to run twice: demo reports have fixed ids, so nothing is duplicated.
@@ -208,9 +208,9 @@ def add():
                 conn.execute("INSERT OR IGNORE INTO report_votes (report_id, voter, value, created_at) VALUES (?,?,?,?)",
                              (rid, f"d:demo-voter-{k:03d}", 1 if k < confirms else -1, when))
         added += 1
-    series = add_series()
-    print(f"Added {added} demo report(s) and {series} deterioration report(s)." if added or series
-          else "Demo data is already there.")
+    series = add_series() if "--series" in sys.argv else 0   # example roads now ship with the website itself
+    print(f"Added {added} demo report(s)" + (f" and {series} deterioration report(s)." if series else ".")
+          if added or series else "Demo data is already there.")
 
 
 if __name__ == "__main__":

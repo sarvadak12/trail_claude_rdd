@@ -71,23 +71,27 @@ export function orderAlongRoad(segs) {
 
 /** areas -> roads -> ordered segments. Only segments with at least one scored report. */
 export function groupSegments(segments = []) {
+  // real reports and the built-in example roads are kept apart; real areas always come first
   const areas = new Map();
   segments
     .filter((s) => s.reports?.some((r) => typeof r.score === "number"))
     .forEach((s) => {
-      if (!areas.has(s.zone)) areas.set(s.zone, new Map());
-      const roads = areas.get(s.zone);
+      const key = `${s.sample ? 1 : 0}|${s.zone}`;
+      if (!areas.has(key)) areas.set(key, { zone: s.zone, sample: !!s.sample, roads: new Map() });
+      const roads = areas.get(key).roads;
       if (!roads.has(s.road)) roads.set(s.road, []);
       roads.get(s.road).push(s);
     });
   return [...areas.entries()]
-    .map(([zone, roads]) => ({
-      zone,
-      roads: [...roads.entries()]
+    .map(([key, a]) => ({
+      key,
+      zone: a.zone,
+      sample: a.sample,
+      roads: [...a.roads.entries()]
         .map(([road, segs]) => ({ road, segments: orderAlongRoad(segs) }))
-        .sort((a, b) => b.segments.length - a.segments.length),
+        .sort((x, y) => y.segments.length - x.segments.length),
     }))
-    .sort((a, b) => count(b) - count(a));
+    .sort((x, y) => (x.sample - y.sample) || (count(y) - count(x)));
 }
 const count = (area) => area.roads.reduce((n, r) => n + r.segments.length, 0);
 export const segmentCount = count;

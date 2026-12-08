@@ -46,6 +46,11 @@ export default function SegmentMap({ area, roadName, selectedId, onSelectSegment
       </div>
       <MapContainer center={fitTo[0] || [18.52, 73.85]} zoom={15} scrollWheelZoom={false} className="h-full w-full">
         <TileLayer key={base} url={BASEMAPS[base].url} attribution={BASEMAPS[base].attribution} maxZoom={19} />
+        {sat && (
+          // street and place names over the photo, so roads can still be identified (also keyless)
+          <TileLayer key="labels" url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png"
+            attribution="&copy; CARTO" maxZoom={19} />
+        )}
         <Fit points={fitTo} />
         {area.roads.filter((r) => r.road !== road.road).map((r) => (
           <Fragment key={r.road}>

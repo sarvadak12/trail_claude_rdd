@@ -171,9 +171,9 @@ export default function GlassSelect({
           open ? "border-white/40 bg-white/15 ring-2 ring-white/30" : "",
         ].join(" ")}
       >
-        <span className={value || triggerClassName ? "text-white" : "text-white/60"}>{displayLabel}</span>
+        <span className={triggerClassName ? "" : value ? "text-white" : "text-white/60"}>{displayLabel}</span>
         <ChevronDown
-          className={`h-4 w-4 flex-shrink-0 text-white/60 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          className={`h-4 w-4 flex-shrink-0 ${triggerClassName ? "opacity-60" : "text-white/60"} transition-transform duration-200 ${open ? "rotate-180" : ""}`}
           aria-hidden="true"
         />
       </button>

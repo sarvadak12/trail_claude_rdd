@@ -12,7 +12,6 @@ import Home from '@/pages/Home';
 import Upload from '@/pages/Upload';
 import AnalysisResult from "@/pages/AnalysisResult";
 import RoadMap from '@/pages/RoadMap';
-import RoadHistory from '@/pages/RoadHistory';
 import DeteriorationTracking from '@/pages/DeteriorationTracking';
 import SegmentDeterioration from '@/pages/SegmentDeterioration';
 import Reports from '@/pages/Reports';
@@ -68,7 +67,7 @@ const AuthenticatedApp = () => {
       <Route path="/upload/result" element={<AnalysisResult />} />
       <Route path="/map" element={<RoadMap />} />
       <Route path="/public/road-history" element={<SegmentDeterioration label="Road history" />} />
-      <Route path="/public/road-history/records" element={<RoadHistory />} />
+      <Route path="/public/road-history/records" element={<Navigate to="/public/road-history" replace />} />
       <Route path="/road-history" element={<Navigate to="/public/road-history" replace />} />
       <Route path="/deterioration-tracking" element={<SegmentDeterioration />} />
       <Route path="/deterioration-overview" element={<DeteriorationTracking />} />

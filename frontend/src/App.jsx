@@ -67,7 +67,8 @@ const AuthenticatedApp = () => {
       <Route path="/upload" element={<Upload />} />
       <Route path="/upload/result" element={<AnalysisResult />} />
       <Route path="/map" element={<RoadMap />} />
-      <Route path="/public/road-history" element={<RoadHistory />} />
+      <Route path="/public/road-history" element={<SegmentDeterioration label="Road history" />} />
+      <Route path="/public/road-history/records" element={<RoadHistory />} />
       <Route path="/road-history" element={<Navigate to="/public/road-history" replace />} />
       <Route path="/deterioration-tracking" element={<SegmentDeterioration />} />
       <Route path="/deterioration-overview" element={<DeteriorationTracking />} />

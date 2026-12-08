@@ -74,7 +74,7 @@ export const FEATURE_CARDS = [
     title: "Road History",
     text: "Follow each road's condition over time and spot deterioration before it becomes a hazard.",
     Icon: History,
-    to: "/deterioration-tracking",
+    to: "/public/road-history",
     cta: "Trace road history",
     Animation: RoadHistoryAnimation,
   },

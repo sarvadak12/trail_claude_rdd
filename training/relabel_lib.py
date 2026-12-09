@@ -63,8 +63,21 @@ def bbox(m):
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else None
 
 
+# ---------- road paint (lane markings) ----------
+def paint_mask(img):
+    """White or yellow road paint: much brighter than the road around it and not saturated (white), or yellow."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV); g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    k = max(31, (max(img.shape[:2]) // 25) | 1)
+    local = cv2.medianBlur(g, min(k, 255) if min(k, 255) % 2 else min(k, 255) - 1)
+    white = (g.astype(int) > local.astype(int) + 35) & (hsv[..., 1] < 60) & (hsv[..., 2] > 150)
+    yellow = (hsv[..., 0] >= 12) & (hsv[..., 0] <= 35) & (hsv[..., 1] > 70) & (hsv[..., 2] > 110)
+    m = (white | yellow).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return cv2.dilate(m, np.ones((5, 5), np.uint8))
+
+
 # ---------- tightening one damage ----------
-def tighten(img, cls, polys, crack_prob, sam_mask, official=None):
+def tighten(img, cls, polys, crack_prob, sam_mask, official=None, paint=None):
     """Returns (mask, method). cls 0/1 cracks: only crack pixels. 2 alligator: the cracked area, closed.
     3/4 pothole/other: SAM 2 outline when it is tighter than the hand outline and agrees with it."""
     h, w = img.shape[:2]; side = max(h, w)
@@ -80,11 +93,19 @@ def tighten(img, cls, polys, crack_prob, sam_mask, official=None):
             x0, y0, x1, y1 = bbox(region)
             prob = crack_prob(img, x0, y0, x1, y1)
             cand, src = (prob > 0.5) & (region > 0), "crack model"
+            if paint is not None:
+                cand = cand & (paint == 0)
         cand = clean(cand, max(10, int(0.01 * cand.sum())))
+        if official is None and paint is not None and cls in (0, 1):
+            inside = (paint & pm).astype(np.uint8)
+            n_, lab_, st_, _ = cv2.connectedComponentsWithStats(inside, 8)
+            biggest = st_[1:, cv2.CC_STAT_AREA].max() if n_ > 1 else 0     # one long stripe, not scattered stones
+            if biggest > 0.30 * pm.sum() and cand.sum() < 0.03 * pm.sum():
+                return np.zeros_like(pm), "removed (lane marking, not a crack)"
         if cls == 2:
-            k = max(7, round(0.012 * side)) | 1
+            k = max(9, round(0.02 * side)) | 1
             area = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) & pm
-            if area.sum() >= 0.15 * pm.sum():
+            if area.sum() >= 0.08 * pm.sum():
                 return area, src + " (network area)"
             return pm, "kept (no clear crack network found)"
         if cand.sum() >= max(15, 0.03 * pm.sum()):
@@ -92,6 +113,8 @@ def tighten(img, cls, polys, crack_prob, sam_mask, official=None):
         # model found nothing reliable: thin band along the middle of the hand outline
         band = max(3, round(0.0035 * side)) | 1
         cl = cv2.dilate(skeleton(pm), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (band, band))) & pm
+        if paint is not None:
+            cl = cl & (paint == 0)
         return (cl, "centre line of hand outline") if cl.sum() >= 10 else (pm, "kept (too small)")
     x0, y0, x1, y1 = bbox(pm)
     sm = sam_mask(img, [x0, y0, x1, y1])

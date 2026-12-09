@@ -100,7 +100,7 @@ def tighten(img, cls, polys, crack_prob, sam_mask, official=None, paint=None):
             inside = (paint & pm).astype(np.uint8)
             n_, lab_, st_, _ = cv2.connectedComponentsWithStats(inside, 8)
             biggest = st_[1:, cv2.CC_STAT_AREA].max() if n_ > 1 else 0     # one long stripe, not scattered stones
-            if biggest > 0.30 * pm.sum() and cand.sum() < 0.03 * pm.sum():
+            if inside.sum() > 0.35 * pm.sum() and biggest > 0.15 * pm.sum() and cand.sum() < 0.03 * pm.sum():
                 return np.zeros_like(pm), "removed (lane marking, not a crack)"
         if cls == 2:
             k = max(9, round(0.02 * side)) | 1

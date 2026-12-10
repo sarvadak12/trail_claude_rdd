@@ -9,7 +9,7 @@ import LocationPanel from "@/components/roadwatch/LocationPanel";
 import { analyzeRoadImage } from "@/services/api";
 import { setAnalysisSession } from "@/lib/analysisSession";
 import { geocodeAddress, lookupArea, readExifGps, requestCurrentPosition, validateCoords } from "@/lib/geo";
-import { readStampedLocation } from "@/lib/ocrLocation";
+import { readStampedLocation, warmUpStampReader } from "@/lib/ocrLocation";
 
 const MAX_BYTES = 12 * 1024 * 1024;
 // The scan stays on screen at least this long, so the inspection is visible even when the model is fast.
@@ -79,6 +79,7 @@ export default function Upload() {
     [preview]
   );
   useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => { warmUpStampReader(); }, []);   // load the OCR engine before the first photo arrives
 
   const busy = status === "analyzing";
   const scanning = busy || locScan;
@@ -111,7 +112,7 @@ export default function Upload() {
     setLocStatus(kind);
     setArea(printed?.area || "");
     setCity(printed?.city || "");
-    if (printed?.area && printed?.city) return;
+    if ((printed?.area && printed?.city) || printed?.skipLookup) return;
     setLookingUp(true);
     try {
       const found = await lookupArea(lat, lng);
@@ -125,7 +126,7 @@ export default function Upload() {
     }
   };
 
-  // Decide the location for a new photo, while the scan runs over it (at least MIN_SCAN_MS):
+  // Decide the location for a new photo (no artificial wait: done as soon as it is read):
   //   1. GPS data saved in the photo (EXIF)                  -> exact coordinates
   //   2. the location printed on the photo, read with OCR    -> GPS Map Camera-style stamps; its area and
   //      city are used even when EXIF coordinates exist (the printed address is more precise than a map lookup)
@@ -136,11 +137,24 @@ export default function Upload() {
     clearLocation();
     setLocScan(true);
     setLocStatus("reading");
-    const started = Date.now();
     try {
       const fromExif = await readExifGps(next);
       if (fileRef.current !== next) return;
-      setLocStatus(fromExif ? "reading" : "ocr-reading");
+      if (fromExif) {
+        // Coordinates are ready now; the printed area/city (if any) is read in the background.
+        fillFrom(next, fromExif.lat, fromExif.lng, null, "photo", { area: "", city: "", skipLookup: true });
+        setLocScan(false);
+        let stamp = null;
+        try { stamp = await readStampedLocation(next); } catch { stamp = null; }
+        if (fileRef.current !== next) return;
+        if (stamp?.area || stamp?.city) {
+          setArea(stamp.area || ""); setCity(stamp.city || "");
+        } else {
+          fillFrom(next, fromExif.lat, fromExif.lng, null, "photo");   // map lookup for area/city
+        }
+        return;
+      }
+      setLocStatus("ocr-reading");
       let stamp = null;
       try {
         stamp = await readStampedLocation(next);
@@ -148,10 +162,6 @@ export default function Upload() {
         stamp = null; // OCR unavailable (e.g. offline)
       }
       if (fileRef.current !== next) return;
-      if (fromExif) {
-        fillFrom(next, fromExif.lat, fromExif.lng, null, "photo", stamp);
-        return;
-      }
       if (stamp?.lat != null) {
         fillFrom(next, stamp.lat, stamp.lng, null, "ocr", stamp);
         return;
@@ -163,7 +173,6 @@ export default function Upload() {
         if (stamp.address) setAddress(stamp.address);   // "Find coordinates" can work from the printed address
       }
     } finally {
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SCAN_MS - (Date.now() - started))));
       if (fileRef.current === next) setLocScan(false);
     }
   };

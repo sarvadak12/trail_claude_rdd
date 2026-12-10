@@ -263,7 +263,7 @@ function prepare(img, box, invert) {
   const W = img.naturalWidth, H = img.naturalHeight;
   const sx = Math.round(W * box.x0), sy = Math.round(H * box.y0);
   const sw = Math.max(1, Math.round(W * (box.x1 - box.x0))), sh = Math.max(1, Math.round(H * (box.y1 - box.y0)));
-  const scale = Math.min(4, Math.max(1, 2400 / sw));
+  const scale = Math.min(4, Math.max(1, 1400 / sw));   // ~1400 px wide: accurate and fast
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(sw * scale);
   canvas.height = Math.round(sh * scale);
@@ -292,23 +292,38 @@ function prepare(img, box, invert) {
   return canvas;
 }
 
+/* One OCR engine, created once and kept: loading it takes longer than reading a photo. */
+let workerPromise = null;
+function getWorker() {
+  if (!workerPromise) {
+    workerPromise = (async () => {
+      const { createWorker } = await import("tesseract.js");
+      const w = await createWorker("eng");
+      await w.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }); // one block of text
+      return w;
+    })().catch((e) => { workerPromise = null; throw e; });
+  }
+  return workerPromise;
+}
+
+/** Start loading the OCR engine in the background (call when the upload page opens). */
+export function warmUpStampReader() {
+  if (typeof document !== "undefined") getWorker().catch(() => {});
+}
+
 /**
  * OCR the photo and return the printed location, or null.
- * Several passes (bottom stamp inverted / plain, a taller bottom crop, the top, the whole photo);
- * stops at the first complete reading, otherwise returns the most complete one.
+ * First pass reads only the stamp's text box (usually all that is needed, about a second);
+ * further passes run only when that is not enough.
  */
 export async function readStampedLocation(file) {
   if (!file || typeof document === "undefined") return null;
-  const { createWorker } = await import("tesseract.js");
-  const { img, url } = await loadImage(file);
-  const worker = await createWorker("eng");
-  await worker.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }); // one block of text
+  const [{ img, url }, worker] = await Promise.all([loadImage(file), getWorker()]);
   const box = findStampBox(img);
   const band = (y0, y1) => ({ x0: 0, y0, x1: 1, y1 });
   const passes = [
-    ...(box ? [[box, true], [box, false]] : []),     // the stamp's text box only: the most reliable read
-    [band(0.65, 1), true], [band(0.65, 1), false], [band(0.5, 1), true],
-    [band(0, 0.35), true], [band(0, 0.35), false], [band(0, 1), false],
+    ...(box ? [[box, true], [box, false]] : []),
+    [band(0.65, 1), true], [band(0.5, 1), true], [band(0, 0.35), true], [band(0, 1), false],
   ];
   let best = null;
   try {
@@ -316,11 +331,10 @@ export async function readStampedLocation(file) {
       const { data } = await worker.recognize(prepare(img, area, invert));
       const parsed = parseStampText(data?.text || "");
       if (stampScore(parsed) > stampScore(best)) best = parsed;
-      if (stampScore(best) >= 9) break;                 // coordinates + city + area + PIN/state
+      if (best?.lat != null && best.city) break;        // coordinates + city found: done
     }
     return best;
   } finally {
     URL.revokeObjectURL(url);
-    await worker.terminate();
   }
 }

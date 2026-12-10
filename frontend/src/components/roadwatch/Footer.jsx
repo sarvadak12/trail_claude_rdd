@@ -70,6 +70,9 @@ export default function Footer() {
               <Link to="/accessibility-statement" className={LINK}>
                 Accessibility Statement
               </Link>
+              <Link to="/server" className={LINK}>
+                Server connection
+              </Link>
             </nav>
             <p className="mt-6 flex items-center gap-3 text-sm text-muted-foreground">
               <Copyright className="h-4 w-4 shrink-0" aria-hidden="true" />

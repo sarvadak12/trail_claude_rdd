@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { motion, useScroll, useTransform } from "framer-motion";
 import { History, MapPin, ScanSearch, TrendingUp } from "lucide-react";
 import { COVERAGE_ITEMS } from "@/content/roadwatch";
+import { DamageArt, MapArt, ReportsArt, RoadScene, TrendArt } from "./CoverageArt";
 
 const ICONS = [ScanSearch, MapPin, History, TrendingUp];
+const ART = [DamageArt, MapArt, ReportsArt, TrendArt];
 
 // An example of one road's record over time (illustration only, not live data).
 const EXAMPLE_RECORD = {
@@ -59,7 +61,9 @@ export default function CoverageSection() {
               photo. It becomes a record you can return to, compare, and follow over time.
             </p>
 
-            <figure className="mt-8 rounded-[18px] border border-border/70 bg-background/60 p-5">
+            <figure className="mt-8 overflow-hidden rounded-[18px] border border-border/70 bg-background/60">
+              <RoadScene className="block h-auto w-full" />
+              <div className="p-5">
               <figcaption className="flex items-baseline justify-between gap-3">
                 <span className="flex items-center gap-2 text-sm font-semibold">
                   <MapPin className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -85,6 +89,7 @@ export default function CoverageSection() {
                   </li>
                 ))}
               </ol>
+              </div>
             </figure>
           </div>
 
@@ -100,15 +105,19 @@ export default function CoverageSection() {
             <ul className="grid h-full grid-cols-1 content-center gap-4 sm:grid-cols-2">
               {COVERAGE_ITEMS.map((item, index) => {
                 const Icon = ICONS[index % ICONS.length];
+                const Art = ART[index % ART.length];
                 return (
                   <li
                     key={item.title}
-                    className="rounded-[18px] bg-card/70 p-5 ring-1 ring-border/50 transition-colors hover:bg-card"
+                    className="rounded-[18px] bg-card/70 p-4 ring-1 ring-border/50 transition-colors hover:bg-card"
                   >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-primary text-primary-foreground">
-                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    <Art className="block h-auto w-full" />
+                    <span className="mt-4 flex items-center gap-2.5 font-semibold">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      {item.title}
                     </span>
-                    <span className="mt-4 block font-semibold">{item.title}</span>
                     <span className="mt-1 block text-sm leading-snug text-muted-foreground">{item.text}</span>
                   </li>
                 );

@@ -60,11 +60,13 @@ if CKPT:
     hits = sorted(glob.glob(CKPT, recursive=True)); assert hits, f"checkpoint not found: {CKPT}"
     ck = hits[0]; name = os.environ.get("MODEL", "RFDETRSegLarge"); Seg = getattr(rfdetr, name)
     log_src = Path(ck).parent.parent / "train.log"
-    if log_src.exists(): shutil.copy(log_src, OUT / "train.log")
+    if log_src.exists() and log_src.resolve() != (OUT / "train.log").resolve(): shutil.copy(log_src, OUT / "train.log")
     shutil.copy(ck, OUT / "rfdetr_seg_tight_best.pth")
     print("evaluating existing checkpoint", ck, "as", name, flush=True)
 else:
+    PRE = os.environ.get("PRETRAIN")   # start from earlier RoadWatch weights (fine-tune) instead of COCO
     plans = [(n, b, a) for n, b, a in (("RFDETRSegLarge", 2, 8), ("RFDETRSegMedium", 4, 4)) if hasattr(rfdetr, n)]
+    if PRE: plans = plans[:1]
     if not plans: plans = [(next(n for n in ("RFDETRSegPreview", "RFDETRSegSmall") if hasattr(rfdetr, n)), 4, 4)]
     Seg = None
     for name, bs, acc in plans:
@@ -72,7 +74,7 @@ else:
         print(f"\n=== training {name}: {EPOCHS} epochs, batch {bs} x accum {acc}, lr {LR} ===", flush=True)
         t0 = time.time()
         try:
-            getattr(rfdetr, name)().train(dataset_dir=str(COCO_DIR), epochs=EPOCHS, batch_size=bs, grad_accum_steps=acc,
+            getattr(rfdetr, name)(**({"pretrain_weights": PRE} if PRE else {})).train(dataset_dir=str(COCO_DIR), epochs=EPOCHS, batch_size=bs, grad_accum_steps=acc,
                                           lr=LR, output_dir=str(run_dir), **early_stop_kw())
             Seg, RUN_DIR = getattr(rfdetr, name), run_dir
             print(f"{name} training took {(time.time() - t0) / 3600:.2f} h", flush=True)

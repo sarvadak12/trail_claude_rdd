@@ -32,6 +32,14 @@ jobs:
         env:
           VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: npm run build
+      - name: Shrink background videos for the phone (website keeps the originals)
+        run: |
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          for f in dist/*.mp4; do
+            ffmpeg -loglevel error -y -i "$f" -an -vf "scale='min(960,iw)':-2" -c:v libx264 -preset veryfast -crf 30 -movflags +faststart "${f%.mp4}.small.mp4"
+            mv "${f%.mp4}.small.mp4" "$f"
+          done
+          ls -la dist/*.mp4
       - name: Create the Android project
         run: |
           npx cap add android

@@ -34,7 +34,7 @@ jobs:
         run: npm run build
       - name: Shrink background videos for the phone (website keeps the originals)
         run: |
-          sudo apt-get install -y -qq ffmpeg >/dev/null
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || { echo 'ffmpeg unavailable: removing videos from the app (the website keeps them)'; rm -f dist/*.mp4; exit 0; }
           for f in dist/*.mp4; do
             ffmpeg -loglevel error -y -i "$f" -an -vf "scale='min(960,iw)':-2" -c:v libx264 -preset veryfast -crf 30 -movflags +faststart "${f%.mp4}.small.mp4"
             mv "${f%.mp4}.small.mp4" "$f"

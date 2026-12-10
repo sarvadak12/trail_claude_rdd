@@ -3,10 +3,7 @@
 # Set the backend address once: repo Settings -> Secrets and variables -> Actions -> Variables -> API_BASE_URL
 name: Android APK
 on:
-  push:
-    branches: [main]
-    paths: ["frontend/**", ".github/workflows/android-apk.yml"]
-  workflow_dispatch:
+  workflow_dispatch:   # paused: run manually from the Actions tab when the app is needed again
 permissions:
   contents: write
 jobs:

@@ -146,6 +146,18 @@
       0 18px 40px -22px hsl(var(--primary) / 0.35);
   }
 
+  /* "How it works" heading: smaller than the global section h2, two lines on desktop */
+  .process-title {
+    font-size: 1.875rem !important;
+    line-height: 1.15 !important;
+    letter-spacing: -0.03em;
+  }
+  @media (min-width: 640px) {
+    .process-title {
+      font-size: 2.5rem !important;
+    }
+  }
+
   /* headings inside cards: the global h2 size is meant for page sections */
   .card-title {
     font-size: 1.125rem !important;

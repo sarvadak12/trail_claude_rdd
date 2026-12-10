@@ -21,8 +21,8 @@ except Exception:
 assert TOKEN, "add a Kaggle secret named GITHUB_TOKEN first"
 H = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json"}
 
-hits = sorted(glob.glob("/kaggle/input/**/rfdetr_seg_tight_best.pth", recursive=True)) or \
-       sorted(glob.glob("/kaggle/working/**/rfdetr_seg_tight_best.pth", recursive=True))
+hits = sorted(glob.glob("/kaggle/working/**/rfdetr_seg_tight_best.pth", recursive=True)) or \
+       sorted(glob.glob("/kaggle/input/**/rfdetr_seg_tight_best.pth", recursive=True))
 assert hits, "rfdetr_seg_tight_best.pth not found in the inputs"
 src = Path(hits[0]); folder = src.parent
 out = Path("/kaggle/working/rfdetr_release"); out.mkdir(exist_ok=True)

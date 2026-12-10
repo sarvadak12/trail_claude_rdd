@@ -19,6 +19,9 @@ EPOCHS, PATIENCE, LR = int(os.environ.get("EPOCHS", 100)), 20, 1e-4
 WORK = Path("/kaggle/working")
 OUT = WORK / "rfdetr_tight"; OUT.mkdir(exist_ok=True)
 COCO_DIR = Path(os.environ.get("COCO_DIR", WORK / "roadwatch_tight_dataset" / "coco"))
+if not (COCO_DIR / "test" / "_annotations.coco.json").exists():   # e.g. the dataset attached as a Kaggle input
+    _h = sorted(glob.glob("/kaggle/input/**/roadwatch_tight_dataset/coco/test/_annotations.coco.json", recursive=True))
+    if _h: COCO_DIR = Path(_h[0]).parent.parent
 SHORT = ["longitudinal", "transverse", "alligator", "pothole", "other"]
 assert (COCO_DIR / "test" / "_annotations.coco.json").exists(), f"dataset not found at {COCO_DIR}"
 
@@ -51,31 +54,40 @@ def early_stop_kw():
     return {}
 
 
-# ---------------- train ----------------
-plans = [(n, b, a) for n, b, a in (("RFDETRSegLarge", 2, 8), ("RFDETRSegMedium", 4, 4)) if hasattr(rfdetr, n)]
-if not plans: plans = [(next(n for n in ("RFDETRSegPreview", "RFDETRSegSmall") if hasattr(rfdetr, n)), 4, 4)]
-Seg = None
-for name, bs, acc in plans:
-    run_dir = OUT / name; shutil.rmtree(run_dir, ignore_errors=True)
-    print(f"\n=== training {name}: {EPOCHS} epochs, batch {bs} x accum {acc}, lr {LR} ===", flush=True)
-    t0 = time.time()
-    try:
-        getattr(rfdetr, name)().train(dataset_dir=str(COCO_DIR), epochs=EPOCHS, batch_size=bs, grad_accum_steps=acc,
-                                      lr=LR, output_dir=str(run_dir), **early_stop_kw())
-        Seg, RUN_DIR = getattr(rfdetr, name), run_dir
-        print(f"{name} training took {(time.time() - t0) / 3600:.2f} h", flush=True)
-        break
-    except torch.cuda.OutOfMemoryError:
-        print(f"{name} does not fit in GPU memory; trying the next size", flush=True)
-        torch.cuda.empty_cache()
-    except Exception:
-        traceback.print_exc()
-        if "out of memory" in traceback.format_exc().lower():
-            torch.cuda.empty_cache(); continue
-        raise
-assert Seg is not None, "no RF-DETR Seg model could be trained"
-ck = best_ckpt(RUN_DIR); shutil.copy(ck, OUT / "rfdetr_seg_tight_best.pth")
-print("best checkpoint:", ck, flush=True)
+# ---------------- train (or reuse a finished checkpoint) ----------------
+CKPT = os.environ.get("CKPT")
+if CKPT:
+    hits = sorted(glob.glob(CKPT, recursive=True)); assert hits, f"checkpoint not found: {CKPT}"
+    ck = hits[0]; name = os.environ.get("MODEL", "RFDETRSegLarge"); Seg = getattr(rfdetr, name)
+    log_src = Path(ck).parent.parent / "train.log"
+    if log_src.exists(): shutil.copy(log_src, OUT / "train.log")
+    shutil.copy(ck, OUT / "rfdetr_seg_tight_best.pth")
+    print("evaluating existing checkpoint", ck, "as", name, flush=True)
+else:
+    plans = [(n, b, a) for n, b, a in (("RFDETRSegLarge", 2, 8), ("RFDETRSegMedium", 4, 4)) if hasattr(rfdetr, n)]
+    if not plans: plans = [(next(n for n in ("RFDETRSegPreview", "RFDETRSegSmall") if hasattr(rfdetr, n)), 4, 4)]
+    Seg = None
+    for name, bs, acc in plans:
+        run_dir = OUT / name; shutil.rmtree(run_dir, ignore_errors=True)
+        print(f"\n=== training {name}: {EPOCHS} epochs, batch {bs} x accum {acc}, lr {LR} ===", flush=True)
+        t0 = time.time()
+        try:
+            getattr(rfdetr, name)().train(dataset_dir=str(COCO_DIR), epochs=EPOCHS, batch_size=bs, grad_accum_steps=acc,
+                                          lr=LR, output_dir=str(run_dir), **early_stop_kw())
+            Seg, RUN_DIR = getattr(rfdetr, name), run_dir
+            print(f"{name} training took {(time.time() - t0) / 3600:.2f} h", flush=True)
+            break
+        except torch.cuda.OutOfMemoryError:
+            print(f"{name} does not fit in GPU memory; trying the next size", flush=True)
+            torch.cuda.empty_cache()
+        except Exception:
+            traceback.print_exc()
+            if "out of memory" in traceback.format_exc().lower():
+                torch.cuda.empty_cache(); continue
+            raise
+    assert Seg is not None, "no RF-DETR Seg model could be trained"
+    ck = best_ckpt(RUN_DIR); shutil.copy(ck, OUT / "rfdetr_seg_tight_best.pth")
+    print("best checkpoint:", ck, flush=True)
 
 # ---------------- predict ----------------
 model = Seg(pretrain_weights=ck)
@@ -90,32 +102,33 @@ def load_gt(split):
 
 
 def predict(gt):
-    raw, t = [], 0.0
-    for im in gt["images"]:
+    out, t = [], 0.0
+    for n, im in enumerate(gt["images"]):
         img = Image.open(im["path"]).convert("RGB")
-        s = time.time(); det = model.predict(img, threshold=0.001); t += time.time() - s
-        raw.append((im, det))
-    return raw, 1000 * t / max(len(gt["images"]), 1)
+        s0 = time.time(); det = model.predict(img, threshold=0.01); t += time.time() - s0
+        if getattr(det, "mask", None) is None or len(det) == 0: continue
+        for i in np.argsort(-det.confidence)[:100]:
+            x0, y0, x1, y1 = [float(v) for v in det.xyxy[i]]
+            rle = mu.encode(np.asfortranarray(det.mask[i].astype(np.uint8))); rle["counts"] = rle["counts"].decode()
+            out.append({"image_id": im["id"], "raw_cls": int(det.class_id[i]), "bbox": [x0, y0, x1 - x0, y1 - y0],
+                        "score": float(det.confidence[i]), "segmentation": rle})
+        del det
+        if n % 25 == 0: print(f"  predicted {n + 1}/{len(gt['images'])}", flush=True)
+    return out, 1000 * t / max(len(gt["images"]), 1)
 
 
 GT = {s: load_gt(s) for s in ("valid", "test")}
 RAW = {s: predict(GT[s]) for s in GT}
-ids = [int(c) for s in RAW for _, d in RAW[s][0] for c in d.class_id]
+ids = [d["raw_cls"] for s in RAW for d in RAW[s][0]]
 SHIFT = 1 if ids and min(ids) >= 1 and max(ids) >= 5 else 0
 print("class id shift:", SHIFT, flush=True)
 
 
 def to_preds(raw):
     preds = []
-    for im, det in raw:
-        if getattr(det, "mask", None) is None: continue
-        for i in np.argsort(-det.confidence)[:100]:
-            c = int(det.class_id[i]) - SHIFT
-            if not 0 <= c < len(SHORT): continue
-            x0, y0, x1, y1 = [float(v) for v in det.xyxy[i]]
-            rle = mu.encode(np.asfortranarray(det.mask[i].astype(np.uint8))); rle["counts"] = rle["counts"].decode()
-            preds.append({"image_id": im["id"], "category_id": c, "bbox": [x0, y0, x1 - x0, y1 - y0],
-                          "score": float(det.confidence[i]), "segmentation": rle})
+    for d in raw:
+        c = d["raw_cls"] - SHIFT
+        if 0 <= c < len(SHORT): preds.append({k: v for k, v in d.items() if k != "raw_cls"} | {"category_id": c})
     return preds
 
 

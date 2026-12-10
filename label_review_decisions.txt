@@ -1,0 +1,296 @@
+# sheet_label  decision   reason
+other#12 delete  thin crack line along a slab joint, not other
+other#13 pothole bowl-shaped hole with debris
+other#37 pothole water-filled hole around the pole
+other#45 transverse thin crack across the road
+other#46 transverse thin crack across the road
+other#55 delete   nothing visible under the mask
+other#66 delete   faint, nothing clear
+other#67 delete   faint stain
+other#79 delete   nothing visible
+other#96 delete   gravel shoulder beside the road, not road damage
+other#121 delete  painted symbol on bike lane
+other#122 delete  painted symbol on bike lane
+other#143 alligator  crack network on worn crosswalk paint
+other#145 delete  painted box marking on red lane
+other#165 delete  thin bar along the lane line, unclear
+other#180 delete  slush wheel track in snow
+other#181 delete  slush wheel track in snow
+other#182 delete  slush stain
+other#186 delete  faint, nothing clear
+other#190 delete  unclear bar
+other#197 pothole water-filled hole
+other#198 pothole bowl-shaped hole
+other#201 delete  wet road edge
+other#205 delete  paver strip along footpath, not damage
+other#206 delete  gutter strip along road edge
+other#207 transverse crack along slab across the road
+other#208 delete  wet patch, unclear
+other#209 delete  wet band along wall
+other#213 delete  unclear broken edge
+other#214 delete  stain on concrete
+other#215 delete  stain on concrete
+other#216 delete  stain/blank concrete, nothing to label
+other#217 delete  stain/blank concrete, nothing to label
+other#218 delete  stain/blank concrete, nothing to label
+other#221 delete  stain/blank concrete, nothing to label
+other#222 delete  stain/blank concrete, nothing to label
+other#223 delete  stain/blank concrete, nothing to label
+other#224 delete  stain/blank concrete, nothing to label
+other#225 delete  RDD-India box: plain road, nothing visible
+other#226 delete  RDD-India box: plain road, nothing visible
+other#227 delete  RDD-India box: plain road, nothing visible
+other#228 delete  RDD-India box: plain road, nothing visible
+other#229 delete  RDD-India box: plain road, nothing visible
+other#230 delete  RDD-India box: plain road, nothing visible
+other#231 delete  RDD-India box: plain road, nothing visible
+other#232 delete  RDD-India box: plain road, nothing visible
+other#233 delete  RDD-India box: plain road, nothing visible
+other#234 delete  RDD-India box: plain road, nothing visible
+other#235 delete  RDD-India box: plain road, nothing visible
+other#236 delete  RDD-India box: plain road, nothing visible
+other#237 delete  RDD-India box: plain road, nothing visible
+other#238 delete  RDD-India box: plain road, nothing visible
+other#239 delete  RDD-India box: plain road, nothing visible
+other#240 delete  RDD-India box: plain road, nothing visible
+other#241 delete  RDD-India box: plain road, nothing visible
+other#242 delete  RDD-India box: plain road, nothing visible
+other#243 delete  RDD-India box: plain road, nothing visible
+other#244 delete  RDD-India box: plain road, nothing visible
+other#245 delete  RDD-India box: plain road, nothing visible
+other#246 delete  RDD-India box: plain road, nothing visible
+other#247 delete  RDD-India box: plain road, nothing visible
+other#248 delete  RDD-India box: plain road, nothing visible
+other#249 delete  RDD-India box: plain road, nothing visible
+other#250 delete  RDD-India box: plain road, nothing visible
+other#251 delete  RDD-India box: plain road, nothing visible
+other#252 delete  RDD-India box: nothing clear (one is a building wall)
+other#253 delete  RDD-India box: nothing clear (one is a building wall)
+other#254 delete  RDD-India box: nothing clear (one is a building wall)
+other#255 delete  RDD-India box: nothing clear (one is a building wall)
+other#256 delete  RDD-India box: nothing clear (one is a building wall)
+other#257 delete  RDD-India box: nothing clear (one is a building wall)
+other#258 delete  RDD-India box: nothing clear (one is a building wall)
+other#259 delete  RDD-India box: nothing clear (one is a building wall)
+other#260 delete  RDD-India box: nothing clear (one is a building wall)
+other#261 delete  RDD-India box: nothing clear (one is a building wall)
+other#262 delete  RDD-India box: nothing clear (one is a building wall)
+other#263 delete  RDD-India box: nothing clear (one is a building wall)
+other#264 transverse long crack across the road
+other#265 transverse long crack across the road
+other#266 transverse long crack across the road
+other#267 pothole broken hole next to the cover
+other#270 pothole hole with exposed base
+other#271 pothole hole
+other#278 delete  nothing clear on the road
+other#279 delete  thin bar, unclear
+other#285 delete  wet strip, unclear
+other#289 delete  faint, unclear
+other#294 delete  faint, unclear
+other#314 delete  footpath/driveway edge, not road damage
+other#326 longitudinal long thin crack along the road
+alligator#11 delete  zigzag over road markings, no crack network
+alligator#48 longitudinal single wavy crack, no network
+IMAGES NEW_rddsub_*  drop  box labels from the RDD-India subset are loose rectangles or mark plain road; whole photos removed
+alligator#125 delete  blob on plain surface
+alligator#126 delete  large area, no crack network visible
+alligator#167 longitudinal single curved crack, no network
+alligator#172 transverse  single branching crack across the road
+alligator#195 delete  thin strip, no crack network visible
+transverse#35 delete  tiny fragment at the image edge
+transverse#53 delete  tiny fragment at the image edge
+transverse#57 delete  blob, not a crack line
+transverse#67 delete  tiny fragment at the image edge
+transverse#75 delete  joint along the kerb edge, not a crack
+transverse#76 delete  joint along the kerb edge, not a crack
+transverse#78 longitudinal  runs along the road
+transverse#79 longitudinal  runs along the road
+transverse#83 delete  edge of a dark patch, not a crack
+transverse#91 delete  blob beside a tree trunk
+transverse#99 delete  blob, not a crack line
+transverse#136 longitudinal  branching crack running along the road
+transverse#169 delete  label on a person's leg
+longitudinal#56 delete  fragment at the image edge
+longitudinal#64 delete  fragment at the image edge
+longitudinal#83 delete  fragment at the image edge
+longitudinal#104 delete  straight guess, not the crack trace
+longitudinal#107 delete  straight guess, not the crack trace
+longitudinal#139 delete  straight guess between crosswalk bars
+longitudinal#143 delete  straight guess, not the crack trace
+longitudinal#165 delete  straight guess on a painted line
+alligator#74 delete  rectangle over crosswalk paint
+alligator#93 delete  rectangle over crosswalk paint
+transverse#142 delete  straight guess, not the crack trace
+transverse#213 delete  fragment, unclear
+transverse#224 delete  blurry blob, not a crack line
+transverse#239 delete  straight guess, not the crack trace
+transverse#262 delete  groove texture of the concrete, not a crack
+transverse#274 delete  blob at the paint edge, not the crack line
+longitudinal#3 delete  tiny blurry fragment
+longitudinal#29 delete  fragment at the image edge
+longitudinal#38 delete  tiny blurry fragment
+longitudinal#99 delete  along the edge of a painted line
+longitudinal#101 delete  boundary between two surfaces, not a crack
+longitudinal#111 delete  follows a painted line / joint, not a clear crack
+longitudinal#112 delete  follows a painted line / joint, not a clear crack
+longitudinal#114 delete  follows a painted line / joint, not a clear crack
+longitudinal#122 delete  follows a painted line / joint, not a clear crack
+longitudinal#125 delete  follows a painted line / joint, not a clear crack
+longitudinal#126 delete  follows a painted line / joint, not a clear crack
+longitudinal#135 delete  follows a painted line / joint, not a clear crack
+longitudinal#140 delete  follows a painted line / joint, not a clear crack
+longitudinal#145 delete  follows a painted line / patch edge, not a clear crack
+longitudinal#149 delete  follows a painted line / patch edge, not a clear crack
+longitudinal#162 delete  follows a painted line / patch edge, not a clear crack
+longitudinal#163 delete  follows a painted line / patch edge, not a clear crack
+longitudinal#182 delete  lane line / tyre marks / joint, not a clear crack
+longitudinal#187 delete  lane line / tyre marks / joint, not a clear crack
+longitudinal#195 delete  lane line / tyre marks / joint, not a clear crack
+longitudinal#197 delete  lane line / tyre marks / joint, not a clear crack
+longitudinal#200 delete  lane line / tyre marks / joint, not a clear crack
+longitudinal#217 delete  blob / lane line / unclear trace
+longitudinal#220 delete  blob / lane line / unclear trace
+longitudinal#222 delete  blob / lane line / unclear trace
+longitudinal#223 delete  blob / lane line / unclear trace
+longitudinal#226 delete  blob / lane line / unclear trace
+longitudinal#231 delete  blob / lane line / unclear trace
+longitudinal#239 delete  blob / lane line / unclear trace
+longitudinal#243 delete  blob / lane line / unclear trace
+longitudinal#244 delete  blob / lane line / unclear trace
+longitudinal#253 delete  lane line / blob / joint, not a clear crack
+longitudinal#263 delete  lane line / blob / joint, not a clear crack
+longitudinal#265 delete  lane line / blob / joint, not a clear crack
+longitudinal#266 delete  lane line / blob / joint, not a clear crack
+longitudinal#267 delete  lane line / blob / joint, not a clear crack
+longitudinal#272 delete  lane line / blob / joint, not a clear crack
+longitudinal#274 delete  lane line / blob / joint, not a clear crack
+longitudinal#276 delete  lane line / blob / joint, not a clear crack
+longitudinal#277 delete  lane line / blob / joint, not a clear crack
+longitudinal#280 delete  lane line / blob / joint, not a clear crack
+longitudinal#344 delete  mask outside the visible road
+longitudinal#357 delete  trace misses the actual crack (crack is the vertical line)
+longitudinal#364 delete  joint line through a dark repair strip
+longitudinal#371 transverse  runs across the road
+longitudinal#374 delete  lane-edge joint
+longitudinal#375 delete  straight guess, not the crack trace
+longitudinal#383 delete  kerb edge, not a crack
+longitudinal#385 delete  along the painted centre line
+longitudinal#396 delete  faint, unclear
+longitudinal#399 delete  blob at the edge
+longitudinal#412 delete  trace misses the crack (crack is beside it)
+longitudinal#413 delete  trace misses the crack (crack is beside it)
+longitudinal#417 delete  along a painted line
+longitudinal#419 delete  along the painted lane line
+longitudinal#423 delete  along crosswalk paint
+longitudinal#429 delete  along a lane line
+longitudinal#430 delete  trace off the crack, beside the paint
+longitudinal#435 delete  along the painted orange line
+longitudinal#436 delete  kerb/road edge
+longitudinal#438 alligator  inside a crack network (whole area is alligator)
+longitudinal#445 delete  follows the painted arrow
+longitudinal#446 delete  along the painted centre line
+pothole#0 delete  stain on paving, no hole
+pothole#37 delete  sliver at the image edge
+pothole#58 alligator  cracked area, no hole
+pothole#64 delete  sliver at the image edge
+pothole#73 delete  no hole visible (texture)
+pothole#78 delete  no hole visible (texture)
+pothole#105 delete  paving bricks, no hole
+pothole#113 delete  shadow, no hole
+pothole#114 delete  shadow, no hole
+pothole#116 delete  cracked surface around the pothole, not the hole
+pothole#117 delete  cracked surface around the pothole, not the hole
+pothole#119 delete  manhole cover, not a pothole
+pothole#146 alligator  cracked area beside the hole, not the hole
+pothole#147 delete  wet dark surface, not a hole
+pothole#156 delete  smooth area, no hole
+pothole#163 delete  fragment at the image edge
+pothole#180 delete  fragment at the image edge
+pothole#186 delete  fragment at the image edge
+pothole#203 delete  on a person / unclear
+pothole#204 delete  on a person / unclear
+pothole#205 delete  shadow triangle, unclear
+pothole#216 delete  fragment at the image edge
+pothole#218 delete  blurry fragment, unclear
+pothole#230 other  drain grate set in the road (manhole/drain)
+pothole#233 alligator  cracked area, no hole
+pothole#234 alligator  cracked area, no hole
+pothole#246 delete  no hole visible
+pothole#252 other  square patch, not a hole
+pothole#253 other  patch, not a hole
+pothole#254 other  patch, not a hole
+pothole#260 other  patch, not a hole
+pothole#262 delete  fragment at the image edge
+pothole#266 delete  thin strip, no hole
+pothole#268 delete  no hole (motion blur)
+pothole#270 delete  gravel texture, no hole
+pothole#280 delete  sliver at the image edge
+pothole#318 delete  wavy texture, no clear hole
+pothole#357 delete  manhole cover, not a pothole
+AUTO duplicate masks in one image (IoU>0.8, same class) -> keep one
+AUTO near-duplicate photos (Prachi copies of POTHOLE_ photos, flipped/rotated/cropped) -> keep one
+pothole#361 delete  reflection in water, unclear
+pothole#362 delete  reflection in water, unclear
+pothole#363 delete  reflection in water, unclear
+pothole#364 delete  mask covers the ring around the water, not the hole (wrong shape)
+pothole#366 delete  mask is the edge strip, not the hole
+pothole#378 delete  blurry, no clear hole
+pothole#383 delete  smooth surface, no hole
+pothole#401 delete  wet streak across the road, not a hole
+pothole#403 delete  kerb slope, not a hole
+pothole#438 delete  broken edge chunk, unclear
+pothole#443 delete  over-exposed area, unclear
+pothole#464 delete  wheel rut with water along the road edge, unclear
+pothole#469 delete  wheel rut with water along the road edge, unclear
+pothole#483 delete  fragment at the image edge
+pothole#487 delete  fragment at the image edge
+pothole#507 alligator  cracked area, no hole
+pothole#511 delete  label covers a car, not the road
+pothole#516 delete  fragment at the image edge
+pothole#517 other  manhole in a patched area
+pothole#518 delete  fragment at the image edge
+pothole#532 delete  wet road with a car, no hole
+pothole#541 delete  fragment at the image edge
+pothole#543 delete  fragment at the image edge
+pothole#546 delete  fragment at the image edge
+pothole#547 delete  fragment at the image edge
+pothole#555 delete  blurry fragment at the edge
+pothole#557 delete  blurry fragment at the edge
+pothole#560 delete  dark shape on paving, unclear
+pothole#562 delete  water stain, no hole
+pothole#563 delete  water stain, no hole
+pothole#564 delete  water stain, no hole
+pothole#565 delete  water stain, no hole
+pothole#566 delete  water stain, no hole
+pothole#567 delete  water stain, no hole
+pothole#568 delete  blurry, no hole
+pothole#569 delete  blurry, no hole
+pothole#570 delete  blurry, no hole
+pothole#571 delete  blurry, no hole
+pothole#572 delete  blurry, no hole
+pothole#632 delete  fragment at the image edge
+pothole#633 delete  fragment at the image edge
+pothole#634 delete  label covers a red car
+pothole#635 delete  red repair strip across the slab, not a hole
+pothole#644 alligator  crack band, no hole
+pothole#677 delete  wrong shape: crescent around the hole
+pothole#678 alligator  cracked area, no hole
+pothole#679 alligator  cracked area, no hole
+pothole#691 delete  smooth surface, crescent shape, no clear hole
+pothole#708 delete  blurry triangle, unclear
+pothole#711 alligator  cracked area, no hole
+pothole#720 delete  fragment at the image edge
+pothole#724 delete  stain, no hole
+pothole#725 delete  stain, no hole
+pothole#729 delete  thin damage along a slab joint, unclear
+pothole#735 delete  blurry, no clear hole
+pothole#736 delete  blurry, no clear hole
+pothole#739 delete  mask misses the hole (hole is above it)
+pothole#741 delete  thin strip, unclear
+pothole#753 delete  fragments at the image edge
+pothole#764 delete  dark wet street at night, no clear hole
+pothole#768 delete  blurry fragment at the edge
+pothole#769 delete  blurry fragment at the edge
+pothole#770 delete  blurry fragment at the edge
+pothole#771 delete  plain road, no hole
+IMAGE train/168 MINI_WhatsApp_8.05.12_PM  delete-labels  alligator over shadow stripes, cracks not visible

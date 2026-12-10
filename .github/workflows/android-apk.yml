@@ -1,0 +1,57 @@
+# Builds the RoadWatch Android app (APK) from the React frontend with Capacitor
+# and publishes it as the GitHub release "android-latest".
+# Set the backend address once: repo Settings -> Secrets and variables -> Actions -> Variables -> API_BASE_URL
+name: Android APK
+on:
+  push:
+    branches: [main]
+    paths: ["frontend/**", ".github/workflows/android-apk.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Install web + Capacitor packages
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - name: Build the website
+        env:
+          VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: npm run build
+      - name: Create the Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+          M=android/app/src/main/AndroidManifest.xml
+          # camera, location and network permissions; allow http servers on the local Wi-Fi
+          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <application android:usesCleartextTraffic="true"#' $M
+          grep -n "permission\|usesCleartext" $M
+      - name: Build the APK
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../RoadWatch.apk
+      - name: Publish to the release "android-latest"
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create android-latest RoadWatch.apk --title "RoadWatch Android app (latest build)" \
+            --notes "Install RoadWatch.apk on an Android phone (allow 'install unknown apps'). Built from commit ${GITHUB_SHA::7}. Change the server inside the app at Menu > Server, or open the /server page."

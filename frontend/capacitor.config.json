@@ -1,0 +1,12 @@
+{
+  "appId": "in.roadwatch.app",
+  "appName": "RoadWatch",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}

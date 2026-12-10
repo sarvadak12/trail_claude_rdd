@@ -15,7 +15,13 @@ import { normalizeDamageKey } from "@/lib/roadwatch";
 
 /* ─────────────────────────── Python backend helpers ────────────────────── */
 
-const RAW_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "").trim() || "http://127.0.0.1:8000";
+// The mobile app (and anyone testing) can point to another server from /server; it is kept in localStorage.
+export const SERVER_KEY = "roadwatch_server";
+function savedServer() {
+  try { return (window.localStorage.getItem(SERVER_KEY) || "").trim(); } catch { return ""; }
+}
+export const DEFAULT_API_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "").trim() || "http://127.0.0.1:8000";
+const RAW_BASE = savedServer() || DEFAULT_API_BASE;
 export const API_BASE_URL = RAW_BASE.replace(/\/+$/, "");
 export const API_CONFIGURED = Boolean(API_BASE_URL);
 

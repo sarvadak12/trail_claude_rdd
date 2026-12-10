@@ -26,6 +26,7 @@ import ForgotPassword from '@/pages/ForgotPassword';
 import ResetPassword from '@/pages/ResetPassword';
 import PrivacyPolicy from '@/pages/PrivacyPolicy';
 import AccessibilityStatement from '@/pages/AccessibilityStatement';
+import ServerSettings from '@/pages/ServerSettings';
 
 const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, navigateToLogin } = useAuth();
@@ -82,6 +83,7 @@ const AuthenticatedApp = () => {
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/privacy-policy" element={<PrivacyPolicy />} />
       <Route path="/accessibility-statement" element={<AccessibilityStatement />} />
+      <Route path="/server" element={<ServerSettings />} />
       <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to="/login" replace />} />}>
         <Route path="/profile" element={<Profile />} />
         <Route path="/admin" element={<Admin />} />

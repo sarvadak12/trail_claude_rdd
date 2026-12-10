@@ -109,6 +109,13 @@ function stateOf(part) {
   return INDIAN_STATES.find((s) => p === s || p.startsWith(s + " ") || p.endsWith(" " + s)) || null;
 }
 
+/** A place name that looks like real words, not OCR noise: every word Title-case, CAPS (2-5) or a number. */
+export function cleanName(s) {
+  const words = String(s || "").trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 4 &&
+    words.every((w) => /^[A-Z][a-z]+(?:[-'][A-Za-z]+)*\.?$/.test(w) || /^[A-Z]{2,5}$/.test(w) || /^\d+[A-Za-z]?$/.test(w) || /^(Rd|St|Nagar|Marg)\.?$/.test(w));
+}
+
 const titleCase = (s) => s.replace(/\b([a-z])/g, (c) => c.toUpperCase());
 
 /**
@@ -157,9 +164,17 @@ export function parseAddress(text) {
   const stateIdx = parts.findIndex(stateOf);
   if (stateIdx >= 0) {
     state = state || stateOf(parts[stateIdx]);
-    if (!city && stateIdx > 0) city = parts[stateIdx - 1];
+    // The city written in the address ("..., Pune, Maharashtra 411041") is more reliable than the
+    // title line, which can pick up OCR noise in front of it ("Rk AMER Ote Pune").
+    const addrCity = stateIdx > 0 ? parts[stateIdx - 1] : "";
+    if (addrCity && cleanName(addrCity) && (!city || city.toLowerCase().endsWith(addrCity.toLowerCase()) || !cleanName(city))) city = addrCity;
     parts = parts.slice(0, stateIdx);
   }
+  if (city && !cleanName(city)) {
+    const words = city.split(" "); city = words.slice(-1)[0];       // keep the last word of a noisy title
+  }
+  // OCR noise before the house number ("tb wie 6, Sinhgad Rd"): drop everything up to the number.
+  if (parts.length && /\b\d+[a-z]?$/i.test(parts[0]) && parts[0].split(" ").length > 1) parts[0] = parts[0].replace(/^.*\b(\d+[a-z]?)$/i, "$1");
   // Remove the city (and anything after it) from the area parts.
   const cityIdx = city ? parts.map((p) => p.toLowerCase()).lastIndexOf(city.toLowerCase()) : -1;
   if (cityIdx >= 0) parts = parts.slice(0, cityIdx);
@@ -185,6 +200,35 @@ export function parseStampText(text) {
   const addr = parseAddress(text);
   if (!coords && !addr.area && !addr.city) return null;
   return { lat: coords?.lat ?? null, lng: coords?.lng ?? null, ...addr, text };
+}
+
+/** True when a reading is complete and clean: no need for more OCR passes. */
+export function stampLooksRight(r) {
+  if (!r || r.lat == null || !r.city || !r.pincode || !r.area || !cleanName(r.city)) return false;
+  return r.area.split(",").map((p) => p.trim()).every((p) => cleanName(p) || /^\d+[A-Za-z]?$/.test(p));
+}
+
+/** Combine several readings: for each field, the value most passes agree on (ties: the most complete reading). */
+export function voteStamps(readings) {
+  const rs = readings.filter(Boolean).sort((a, b) => stampScore(b) - stampScore(a));
+  if (!rs.length) return null;
+  const pick = (key, ok = () => true) => {
+    const counts = new Map();
+    for (const r of rs) {
+      const v = key === "coords" ? (r.lat != null ? `${r.lat},${r.lng}` : null) : r[key];
+      if (v && ok(v, r)) counts.set(v, (counts.get(v) || 0) + 1);
+    }
+    let best = null, n = 0;
+    for (const [v, c] of counts) if (c > n) { best = v; n = c; }   // Map keeps insertion order: ties go to the most complete
+    return best;
+  };
+  const coords = pick("coords");
+  const out = { ...rs[0] };
+  if (coords) { const [a, b] = coords.split(","); out.lat = Number(a); out.lng = Number(b); }
+  out.city = pick("city", (v) => cleanName(v)) || out.city;
+  out.area = pick("area", (v) => v.split(",").every((p) => cleanName(p.trim()))) || pick("area") || out.area;
+  for (const k of ["locality", "road", "state", "pincode", "address"]) out[k] = pick(k) || out[k];
+  return out;
 }
 
 /** How complete a reading is (used to pick the best of several OCR passes). */
@@ -316,24 +360,37 @@ export function warmUpStampReader() {
  * First pass reads only the stamp's text box (usually all that is needed, about a second);
  * further passes run only when that is not enough.
  */
+/** OCR text built only from words the engine is reasonably sure of (map/road texture reads as low-confidence noise). */
+async function confidentText(worker, canvas, minConf = 30) {
+  const { data } = await worker.recognize(canvas, {}, { blocks: true, text: true });
+  const lines = [];
+  for (const b of data?.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const words = (l.words || []).filter((w) => (w.confidence ?? 100) >= minConf).map((w) => w.text);
+    if (words.length) lines.push(words.join(" "));
+  }
+  return lines.length ? lines.join("\n") : data?.text || "";
+}
+
 export async function readStampedLocation(file) {
   if (!file || typeof document === "undefined") return null;
   const [{ img, url }, worker] = await Promise.all([loadImage(file), getWorker()]);
   const box = findStampBox(img);
-  const band = (y0, y1) => ({ x0: 0, y0, x1: 1, y1 });
   const passes = [
-    ...(box ? [[box, true], [box, false]] : []),
-    [band(0.65, 1), true], [band(0.5, 1), true], [band(0, 0.35), true], [band(0, 1), false],
+    ...(box ? [[box, true]] : []),
+    [{ x0: 0.25, y0: 0.72, x1: 1, y1: 1 }, true],      // GPS Map Camera: text box right of the map thumbnail
+    ...(box ? [[box, false]] : []),
+    [{ x0: 0, y0: 0.65, x1: 1, y1: 1 }, true],
+    [{ x0: 0, y0: 0, x1: 1, y1: 0.35 }, true],          // stamps printed at the top
   ];
-  let best = null;
+  const readings = [];
   try {
     for (const [area, invert] of passes) {
-      const { data } = await worker.recognize(prepare(img, area, invert));
-      const parsed = parseStampText(data?.text || "");
-      if (stampScore(parsed) > stampScore(best)) best = parsed;
-      if (best?.lat != null && best.city) break;        // coordinates + city found: done
+      const parsed = parseStampText(await confidentText(worker, prepare(img, area, invert)));
+      if (parsed) readings.push(parsed);
+      if (readings.length === 1 && stampLooksRight(parsed)) return parsed;   // usual case: one pass, about a second
+      if (readings.length >= 3 && readings.filter(stampLooksRight).length >= 2) break;
     }
-    return best;
+    return voteStamps(readings);
   } finally {
     URL.revokeObjectURL(url);
   }

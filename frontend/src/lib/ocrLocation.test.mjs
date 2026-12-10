@@ -26,6 +26,12 @@ const cases = [
     want: { lat: 18.464608, lng: 73.81588, city: "Pune", state: "Maharashtra", pincode: "411041", locality: "Shivane" },
   },
   {
+    name: "map thumbnail noise in front of the title and address (bug reported 10 Dec)",
+    text: `A ae a Cs SE AER AS Sn A\nRk AMER Ote Pune, Maharashtra, India\ntb wie 6, Sinhgad Rd, Nanded Fata, Pandurang Industrial\nArea, Shivane, Pune, Maharashtra 411041, India\nve G Lat 18.464608° Long 73.81588°`,
+    want: { lat: 18.464608, lng: 73.81588, city: "Pune", locality: "Shivane",
+            area: "Sinhgad Rd, Nanded Fata, Pandurang Industrial Area, Shivane" },
+  },
+  {
     name: "'Lat' label garbled by OCR",
     text: `Mumbai, Maharashtra, India\nLinking Rd, Bandra West, Mumbai, Maharashtra 400050, India\nWat 19.060123° Long 72.836456°`,
     want: { lat: 19.060123, lng: 72.836456, city: "Mumbai", area: "Linking Rd, Bandra West", road: "Linking Rd" },

@@ -183,21 +183,23 @@ print("train labels before balancing:", {R.SHORT[k]: before[k] for k in range(5)
 # ---------------- 6. class balancing with augmented copies (train only) ----------------
 labels = {stem: objs for stem, _, objs in splits["train"]}
 names = [stem for stem, _, objs in splits["train"] if objs]
-plan, target = A.balance_plan(labels, names, max_copies=MAX_COPIES)
-extra_total = sum(plan.values())
 real_train = len(splits["train"])
-# top up evenly (rarest-class images first) until the train split reaches TARGET_TRAIN
-if real_train + extra_total < TARGET_TRAIN:
-    counts = Counter(before)
-    for stem, n in plan.items():
-        for k, _ in labels[stem]: counts[k] += n
-    order = sorted(names, key=lambda n: min(counts[k] for k, _ in labels[n]))
-    i = 0
-    while real_train + sum(plan.values()) < TARGET_TRAIN and i < 20 * len(order):
-        n = order[i % len(order)]
-        if plan.get(n, 0) < MAX_COPIES:
-            plan[n] = plan.get(n, 0) + 1
-        i += 1
+# Every class is raised to the same target T with augmented copies. Each copy is chosen greedily: it must help
+# classes that are still below T, and is penalised for every label of a class that has already reached T.
+T = int(os.environ.get("CLASS_TARGET", 0)) or max(before.values()) + 300
+counts = Counter(before); plan = Counter()
+while True:
+    best, best_gain = None, 0.0
+    for n in names:
+        if plan[n] >= MAX_COPIES: continue
+        ks = Counter(k for k, _ in labels[n])
+        gain = sum(v for k, v in ks.items() if counts[k] < T) - 1.5 * sum(v for k, v in ks.items() if counts[k] >= T)
+        gain -= 0.05 * plan[n]                    # spread copies over many photos
+        if gain > best_gain: best, best_gain = n, gain
+    if best is None: break
+    plan[best] += 1
+    for k, _ in labels[best]: counts[k] += 1
+print("class target per class:", T, "| planned copies:", sum(plan.values()), flush=True)
 
 def weather(img, r):
     """Extra Indian-road conditions on top of labaug.augment: wet road, low light, JPEG blockiness, motion blur."""
@@ -270,3 +272,15 @@ print("\n==== SUMMARY ====")
 print(open(OUT / "class_counts.csv").read())
 print("review pictures:", sorted(p.name for p in REV.iterdir()))
 print("zip MB:", round((WORK / "roadwatch_final_dataset.zip").stat().st_size / 1e6, 1), flush=True)
+
+# one tall picture with every review sheet, 2 per row (easy to look through)
+tiles = []
+for p in sorted(REV.glob("*.jpg")):
+    t = cv2.imread(str(p)); s = 760 / t.shape[1]; tiles.append(cv2.resize(t, (760, int(t.shape[0] * s))))
+rows_ = []
+for i in range(0, len(tiles), 2):
+    pair = tiles[i:i + 2] + ([np.full_like(tiles[i], 255)] if i + 1 >= len(tiles) else [])
+    hh = max(x.shape[0] for x in pair)
+    rows_.append(np.hstack([cv2.copyMakeBorder(x, 0, hh - x.shape[0], 0, 10, cv2.BORDER_CONSTANT, value=(255, 255, 255)) for x in pair]))
+cv2.imwrite(str(WORK / "review_grid.jpg"), np.vstack(rows_), [cv2.IMWRITE_JPEG_QUALITY, 85])
+print("review grid saved", flush=True)

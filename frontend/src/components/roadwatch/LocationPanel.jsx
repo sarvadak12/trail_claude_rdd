@@ -1,4 +1,4 @@
-import { Loader2, Lock, Search } from "lucide-react";
+import { Loader2, LocateFixed, Lock, Search } from "lucide-react";
 
 /**
  * Location card on the upload page: Latitude, Longitude, Area, City.
@@ -10,7 +10,7 @@ const SOURCE_TEXT = {
   idle: { text: "Fills in automatically when you add a photo", dot: "hsl(var(--muted-foreground))" },
   reading: { text: "Checking the photo for GPS data…", busy: true },
   "ocr-reading": { text: "Not geotagged. Reading the coordinates printed on the photo…", busy: true },
-  "gps-reading": { text: "No location in the photo. Using this device's GPS (allow location access if asked)…", busy: true },
+  "gps-reading": { text: "Getting this device's current location (allow location access if asked)…", busy: true },
   photo: { text: "Location read from the photo's GPS data", dot: "#22c55e" },
   gps: { text: "Location taken from this device's GPS", dot: "#22c55e" },
   ocr: { text: "Location read from the coordinates printed on the photo", dot: "#22c55e" },
@@ -53,7 +53,7 @@ function Box({ label, value, onChange, readOnly, placeholder, mono = false, lock
 
 export default function LocationPanel({
   status, lat, lng, area, city, lookingUp, onLatLng, onArea, onCity,
-  address, onAddress, onFindAddress, addressSearch, disabled,
+  address, onAddress, onFindAddress, onUseDeviceLocation, addressSearch, disabled,
   locked = false, // after the analysis: the location is fixed and shown read-only
 }) {
   if (locked) {
@@ -120,6 +120,18 @@ export default function LocationPanel({
               {searching ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
               Find coordinates
             </button>
+            {onUseDeviceLocation ? (
+              <button
+                type="button"
+                onClick={onUseDeviceLocation}
+                disabled={disabled}
+                title="Only if you are standing at the damage right now"
+                className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm font-semibold transition-colors hover:bg-muted disabled:opacity-50"
+              >
+                <LocateFixed className="h-4 w-4" aria-hidden="true" />
+                Use my current location
+              </button>
+            ) : null}
             {SEARCH_TEXT[addressSearch] ? (
               <span className="text-xs text-muted-foreground">{SEARCH_TEXT[addressSearch]}</span>
             ) : null}

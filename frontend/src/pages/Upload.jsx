@@ -126,10 +126,12 @@ export default function Upload() {
   };
 
   // Decide the location for a new photo, while the scan runs over it (at least MIN_SCAN_MS):
-  //   1. GPS data saved in the photo (EXIF)                 -> fills the boxes straight away
-  //   2. coordinates printed on the photo, read with OCR    -> e.g. GPS Map Camera stamps
-  //   3. this device's GPS (browser asks for permission)    -> where the phone/laptop is now
-  //   4. none of these                                      -> ask for the address
+  //   1. GPS data saved in the photo (EXIF)                  -> exact coordinates
+  //   2. the location printed on the photo, read with OCR    -> GPS Map Camera-style stamps; its area and
+  //      city are used even when EXIF coordinates exist (the printed address is more precise than a map lookup)
+  //   3. none of these                                       -> ask for the address (prefilled from the stamp)
+  // This device's own GPS is NOT used automatically: it is where the phone or laptop is now, not where the
+  // photo was taken. The user can still choose it with "Use my current location".
   const locate = async (next) => {
     clearLocation();
     setLocScan(true);
@@ -138,39 +140,44 @@ export default function Upload() {
     try {
       const fromExif = await readExifGps(next);
       if (fileRef.current !== next) return;
-      if (fromExif) {
-        fillFrom(next, fromExif.lat, fromExif.lng, null, "photo");
-        return;
-      }
-      setLocStatus("ocr-reading");
+      setLocStatus(fromExif ? "reading" : "ocr-reading");
       let stamp = null;
       try {
         stamp = await readStampedLocation(next);
       } catch {
-        stamp = null; // OCR unavailable (e.g. offline): ask for the address instead
+        stamp = null; // OCR unavailable (e.g. offline)
       }
       if (fileRef.current !== next) return;
+      if (fromExif) {
+        fillFrom(next, fromExif.lat, fromExif.lng, null, "photo", stamp);
+        return;
+      }
       if (stamp?.lat != null) {
         fillFrom(next, stamp.lat, stamp.lng, null, "ocr", stamp);
         return;
-      }
-      setLocStatus("gps-reading");
-      try {
-        const here = await requestCurrentPosition({ timeout: 12000 });
-        if (fileRef.current !== next) return;
-        fillFrom(next, here.lat, here.lng, here.accuracy, "gps");
-        return;
-      } catch {
-        if (fileRef.current !== next) return; // permission denied, no GPS or timed out: ask for the address
       }
       setLocStatus("manual");
       if (stamp) {
         setArea(stamp.area || "");
         setCity(stamp.city || "");
+        if (stamp.address) setAddress(stamp.address);   // "Find coordinates" can work from the printed address
       }
     } finally {
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SCAN_MS - (Date.now() - started))));
       if (fileRef.current === next) setLocScan(false);
+    }
+  };
+
+  // Only when the user asks: the location of this device right now (they are standing at the damage).
+  const useDeviceLocation = async () => {
+    const current = file;
+    setLocStatus("gps-reading");
+    try {
+      const here = await requestCurrentPosition({ timeout: 12000 });
+      if (fileRef.current !== current) return;
+      fillFrom(current, here.lat, here.lng, here.accuracy, "gps");
+    } catch {
+      if (fileRef.current === current) setLocStatus("manual");
     }
   };
 
@@ -357,6 +364,7 @@ export default function Upload() {
                 if (addressSearch !== "searching") setAddressSearch("idle");
               }}
               onFindAddress={findAddress}
+              onUseDeviceLocation={useDeviceLocation}
               addressSearch={addressSearch}
               onArea={setArea}
               onCity={setCity}

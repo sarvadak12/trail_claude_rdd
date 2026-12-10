@@ -180,6 +180,25 @@ def class_counts(items):
 before = class_counts(splits["train"])
 print("train labels before balancing:", {R.SHORT[k]: before[k] for k in range(5)}, flush=True)
 
+if os.environ.get("EXPORT_ONLY"):
+    # Real photos only (no augmentation), sent to GitHub for checking label by label.
+    OUT = WORK / "roadwatch_review_dataset"; shutil.rmtree(OUT, ignore_errors=True)
+    A.write_dataset(OUT, splits, write_yolo=False)
+    with open(OUT / "new_photos_report.csv", "w", newline="") as f:
+        wr = csv.DictWriter(f, ["file", "source", "original", "result", "labels", "how"], extrasaction="ignore"); wr.writeheader(); wr.writerows(rows)
+    zp = shutil.make_archive(str(WORK / "roadwatch_review_dataset"), "zip", OUT)
+    import requests
+    from kaggle_secrets import UserSecretsClient
+    H = {"Authorization": "Bearer " + UserSecretsClient().get_secret("GITHUB_TOKEN"), "Accept": "application/vnd.github+json"}
+    api, TAG = "https://api.github.com/repos/sarvadak12/trail_rdd", "dataset-review-v1"
+    r = requests.get(f"{api}/releases/tags/{TAG}", headers=H)
+    rel = r.json() if r.status_code == 200 else requests.post(f"{api}/releases", headers=H, json={"tag_name": TAG, "name": "Dataset for review (real photos, tight masks)", "target_commitish": "main", "body": "Real photos only, before augmentation. For label checking."}).json()
+    for a_ in rel.get("assets", []): requests.delete(f"{api}/releases/assets/{a_['id']}", headers=H)
+    with open(zp, "rb") as fh:
+        u = requests.post(rel["upload_url"].split("{")[0], params={"name": "roadwatch_review_dataset.zip"}, data=fh, headers={**H, "Content-Type": "application/zip"}, timeout=1800)
+    u.raise_for_status(); print("UPLOADED", u.json()["browser_download_url"], round(os.path.getsize(zp) / 1e6, 1), "MB", flush=True)
+    sys.exit(0)
+
 # ---------------- 6. class balancing with augmented copies (train only) ----------------
 labels = {stem: objs for stem, _, objs in splits["train"]}
 names = [stem for stem, _, objs in splits["train"] if objs]

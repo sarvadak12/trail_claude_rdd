@@ -59,7 +59,7 @@ if os.environ.get("PRETRAIN", "1") == "1":
 else:
     env.pop("PRETRAIN", None)
 
-sh("pip install -q rfdetr pycocotools 2>&1 | tail -2")
+sh("pip install -q \"rfdetr[train,loggers]\" pycocotools faster-coco-eval 2>&1 | tail -3")
 
 # 3. train with a time cap, then score
 OUT = W / "rfdetr_tight"; OUT.mkdir(exist_ok=True)

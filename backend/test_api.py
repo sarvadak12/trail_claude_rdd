@@ -18,6 +18,7 @@ TMP = tempfile.mkdtemp(prefix="roadwatch_test_")
 os.environ["ROADWATCH_DB"] = os.path.join(TMP, "test.db")
 os.environ["ROADWATCH_UPLOADS"] = os.path.join(TMP, "uploads")
 os.environ["ROADWATCH_SECRET"] = "test-secret"
+os.environ["ROADWATCH_OSM"] = "0"          # no network in tests; OSM logic is tested with fixtures
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PIL import Image  # noqa: E402
@@ -248,3 +249,114 @@ def test_deterioration_endpoint_and_road_aware_grouping(tokens):
     assert seg["road"] == "Seg Test Road" and len(seg["reports"]) == 2
     assert seg["rate"] is None and seg["status"] == "Not enough data"       # only 2 reports, same day
     assert seg["reports"][0]["damage"] and seg["reports"][0]["image_url"].startswith("http")
+
+
+# ── road identity, OSM fields and admin rename ─────────────────────────────
+
+def test_road_aware_grouping_with_unnamed_and_legacy_names(tokens):
+    admin, user = tokens
+    # legacy-style place text: the locality must not split one road into two patches
+    s, a = save_analysis(user, 18.6001, 73.9001, [POTHOLE], place="Ident Road, Nanded Fata, Pune")
+    s, b = save_analysis(user, 18.60025, 73.9001, [CRACK], place="Ident Rd, Shivane, Pune")
+    assert s == 201 and a["road_area_id"] == b["road_area_id"]
+    assert a["road_areas"]["name_source"] == "place_text"
+    # an unnamed photo next to only one road joins that road
+    s, c = save_analysis(user, 18.60015, 73.9001, [CRACK], place="")
+    assert c["road_area_id"] == a["road_area_id"]
+    # a different road at the same spot -> its own patch; now an unnamed photo here is not guessed onto either
+    s, d = save_analysis(user, 18.6001, 73.9001, [CRACK], place="Ident Cross Lane 4")
+    assert d["road_area_id"] != a["road_area_id"]
+    s, e = save_analysis(user, 18.6001, 73.9001, [CRACK], place="")
+    assert e["road_area_id"] not in (a["road_area_id"], d["road_area_id"])
+    assert e["road_areas"]["road_name"] == "Unknown Road" and e["road_areas"]["name_source"] == "unknown"
+    # the unnamed patch learns a name from the next named report on it (no other road conflicting is needed)
+    s, f = save_analysis(user, 18.6101, 73.9101, [CRACK], place="")
+    s, g = save_analysis(user, 18.61012, 73.9101, [CRACK], place="Fresh Name Road")
+    assert f["road_area_id"] == g["road_area_id"] and g["road_areas"]["road_name"] == "Fresh Name Road"
+
+
+def test_rename_requires_admin_and_locks_the_name(tokens):
+    admin, user = tokens
+    s, r = save_analysis(user, 18.7001, 73.7001, [POTHOLE], place="")
+    aid = r["road_area_id"]
+    assert r["road_areas"]["road_name"] == "Unknown Road"
+    # anonymous, normal user: rejected by the server whatever the frontend shows
+    assert call("PATCH", f"/road-areas/{aid}", json_body={"road_name": "Hack Road"})[0] == 401
+    assert call("PATCH", f"/road-areas/{aid}", json_body={"road_name": "Hack Road"}, token=user)[0] == 403
+    assert call("POST", f"/road-areas/{aid}/rematch", token=user)[0] == 403
+    assert call("GET", f"/road-areas/{aid}")[1]["road_name"] == "Unknown Road"
+    # validation
+    assert call("PATCH", f"/road-areas/{aid}", json_body={"road_name": " "}, token=admin)[0] == 400
+    assert call("PATCH", "/road-areas/nope", json_body={"road_name": "X Road"}, token=admin)[0] == 404
+    s, a = call("PATCH", f"/road-areas/{aid}", json_body={"road_name": "  Admin   Named Road "}, token=admin)
+    assert s == 200 and a["road_name"] == "Admin Named Road" and a["name_source"] == "admin" and a["name_locked"] == 1
+    assert a["renamed_by"] and a["renamed_at"]
+    # a later report with another name at the same spot does not overwrite the locked name
+    s, r2 = save_analysis(user, 18.70012, 73.7001, [CRACK], place="")
+    assert r2["road_area_id"] == aid and r2["road_areas"]["road_name"] == "Admin Named Road"
+    # renamed_by is only shown to admins
+    s, items = call("GET", "/road-areas", query="limit=500")
+    assert all("renamed_by" not in x for x in items)
+    s, items = call("GET", "/road-areas", query="limit=500", token=admin)
+    assert next(x for x in items if x["id"] == aid)["renamed_by"]
+    # unlock hands the name back to automatic matching (the name itself stays)
+    s, a = call("PATCH", f"/road-areas/{aid}", json_body={"name_locked": False}, token=admin)
+    assert s == 200 and a["name_locked"] == 0 and a["road_name"] == "Admin Named Road"
+
+
+def test_report_stores_resolved_address_fields(tokens):
+    admin, user = tokens
+    data = {"kind": "analysis", "id": str(uuid.uuid4()), "latitude": 18.8001, "longitude": 73.6001,
+            "location": "Addr Road, Moshi, Pimpri-Chinchwad", "location_source": "exif_gps", "is_public": True,
+            "detections": [POTHOLE], "road": "Addr Road", "road_name_source": "photo_stamp", "locality": "Moshi",
+            "city": "Pimpri-Chinchwad", "state": "Maharashtra", "postcode": "412105",
+            "full_address": "12, Addr Road, Moshi, Pimpri-Chinchwad, Maharashtra 412105, India"}
+    s, r = call("POST", "/reports", form={"data": json.dumps(data)},
+                files={"image": ("road.jpg", jpeg_bytes(), "image/jpeg")}, token=user)
+    assert s == 201
+    assert r["road_name"] == "Addr Road" and r["road_name_source"] == "photo_stamp" and r["osm_status"] == "disabled"
+    assert r["address"]["postcode"] == "412105" and r["road_areas"]["city"] == "Pimpri-Chinchwad"
+    s, area = call("GET", f"/road-areas/{r['road_area_id']}")
+    assert area["locality"] == "Moshi" and area["state"] == "Maharashtra" and area["full_address"].startswith("12, Addr")
+    assert area["name_source"] == "photo_stamp" and area["osm_status"] == "disabled"
+
+
+def test_migration_adds_columns_keeps_data_and_backs_up(tmp_path):
+    import sqlite3
+    import db
+    old_path = db.DB_PATH
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(db.SCHEMA)          # the original tables, without the new columns
+    conn.execute("INSERT INTO road_areas (id, road_name, city, centre_lat, centre_lng, created_at, updated_at)"
+                 " VALUES ('a1', 'Old Road, Kothrud', 'Pune', 18.5, 73.8, 'x', 'x')")
+    conn.commit()
+    conn.close()
+    try:
+        db.DB_PATH = path
+        added = db.migrate()
+        assert "road_areas.name_locked" in added and "road_reports.road_name_source" in added
+        assert db.migrate() == []                                  # repeatable
+        a = db.get_area("a1")
+        assert a["road_name"] == "Old Road, Kothrud" and a["name_locked"] == 0 and a["name_source"] is None
+        assert any(p.name.startswith("old.pre-migration-") for p in tmp_path.iterdir())
+    finally:
+        db.DB_PATH = old_path
+
+
+def test_failed_osm_check_is_filled_by_a_later_report(tokens):
+    import db
+    base = {"kind": "analysis", "latitude": 18.9001, "longitude": 73.5001, "location_source": "exif_gps"}
+    failed = {"road_name": None, "name_source": "unknown", "name_reason": "Overpass 502.", "osm_status": "unavailable",
+              "osm_reason": "HTTP 502", "osm_way_id": None, "osm_highway": None, "osm_distance_m": None}
+    rid1 = db.save_report({**base, "id": str(uuid.uuid4())}, None, None, None, failed)
+    aid = db.get_report(rid1, {"role": "admin"})["road_area_id"]
+    assert db.get_area(aid)["osm_status"] == "unavailable" and db.get_area(aid)["road_name"] == "Unknown Road"
+    ok_ = {"road_name": "Later Road", "name_source": "osm", "name_reason": "Matched.", "osm_status": "confirmed",
+           "osm_reason": "Matched way 5", "osm_way_id": "5", "osm_highway": "primary", "osm_distance_m": 4.0,
+           "city": "Pune"}
+    rid2 = db.save_report({**base, "id": str(uuid.uuid4()), "latitude": 18.90015}, None, None, None, ok_)
+    assert db.get_report(rid2, {"role": "admin"})["road_area_id"] == aid
+    a = db.get_area(aid)
+    assert (a["road_name"], a["name_source"], a["osm_status"], a["osm_way_id"], a["city"]) == \
+        ("Later Road", "osm", "confirmed", "5", "Pune")

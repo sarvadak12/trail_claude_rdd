@@ -51,3 +51,29 @@ def test_crop_rerun_and_yolo_box_for_mask():
     assert out[1]["box_source"] == "yolo_crop" and out[1]["xyxy"] == yolo_c["xyxy"]
     for d in out:
         assert inside_box(d["polygon"], d["xyxy"])
+
+
+def test_overlapping_and_nested_boxes_are_combined():
+    img = road()
+    big = {"xyxy": [40, 40, 200, 200], "class_name": "D44", "confidence": .3}
+    inner = {"xyxy": [60, 60, 150, 150], "class_name": "D00", "confidence": .7}
+    side = {"xyxy": [140, 50, 220, 160], "class_name": "D00", "confidence": .5}
+    far = {"xyxy": [240, 30, 270, 140], "class_name": "D10", "confidence": .6}
+    m = mask_from(lambda k: cv2.line(k, (60, 60), (140, 140), 1, 5))
+    out = pair(img, [big, inner, side, far], [{"mask": m, "class_name": "D00", "confidence": .7}],
+               seg_on_crop=lambda b: [], det_on_crop=lambda b: [])
+    assert len(out) == 2                                   # big + inner + side -> one, far stays
+    merged = max(out, key=lambda d: d.get("merged_count", 1))
+    assert merged["merged_count"] == 3 and merged["xyxy"] == [40, 40, 220, 200]
+    assert merged["class_name"] == "D00" and merged["confidence"] == .7    # from the most confident
+    for d in out:
+        assert inside_box(d["polygon"], d["xyxy"])
+
+
+def test_damage_on_vehicle_is_dropped():
+    from pairing import drop_on_objects
+    truck = [100, 20, 300, 150]
+    boxes = [{"xyxy": [150, 40, 200, 60]}, {"xyxy": [120, 200, 180, 260]}, {"xyxy": [90, 130, 150, 190]}]
+    kept, dropped = drop_on_objects(boxes, [truck], "xyxy")
+    assert dropped == 1 and boxes[0] not in kept           # on the truck body: removed
+    assert boxes[1] in kept and boxes[2] in kept            # on the road / mostly below the truck: kept

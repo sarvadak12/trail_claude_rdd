@@ -27,7 +27,7 @@ from ultralytics import YOLO
 from PIL import Image, ImageOps
 import io, logging, os
 
-from scoring import assess, detection_severity, SCORING_VERSION
+from scoring import assess, canonical, detection_severity, SCORING_VERSION
 from segmentation import attach, box_from_polygon, polygon_area, simplify
 from rfdetr_seg import CLASS_NAMES as RFDETR_CLASSES
 CLASS_IDS = {n: i for i, n in enumerate(RFDETR_CLASSES)}
@@ -68,6 +68,34 @@ SEG_ONLY = os.getenv("ROADWATCH_SEG_ONLY", "0").strip().lower() not in {"0", "fa
 PAIR_SEG_CONF = float(os.getenv("ROADWATCH_PAIR_SEG_CONF", "0.15"))
 CROP_SEG_CONF = float(os.getenv("ROADWATCH_CROP_SEG_CONF", "0.10"))
 CROP_DET_CONF = float(os.getenv("ROADWATCH_CROP_DET_CONF", "0.05"))
+# "Other corruption" is the least precise class (test AP50 0.27), so it needs more confidence.
+OTHER_MIN_CONF = float(os.getenv("ROADWATCH_OTHER_MIN_CONF", "0.40"))
+# Non-road filter: a standard COCO YOLOv8 model finds vehicles and people; damage found mostly on
+# them (a truck body, a person) is dropped. Downloaded by ultralytics on first use; set to "" to switch off.
+OBJECT_MODEL_PATH = os.getenv("ROADWATCH_OBJECT_MODEL", "yolov8n.pt")
+OBJECT_CLASSES = {0, 1, 2, 3, 5, 7}   # person, bicycle, car, motorcycle, bus, truck
+_object_model = None
+
+
+def _non_road_objects(pil):
+    """Pixel boxes of vehicles / people in the photo (empty if the object model is unavailable)."""
+    global _object_model
+    if not OBJECT_MODEL_PATH:
+        return []
+    if _object_model is None:
+        try:
+            _object_model = YOLO(OBJECT_MODEL_PATH)
+        except Exception as exc:
+            log.warning("Object model %s unavailable (%s); non-road filter off.", OBJECT_MODEL_PATH, exc)
+            _object_model = False
+    if _object_model is False:
+        return []
+    r = _object_model.predict(source=pil, conf=0.35, imgsz=640, verbose=False)[0]
+    return [b.xyxy[0].tolist() for b in r.boxes if int(b.cls[0]) in OBJECT_CLASSES]
+
+
+def _min_conf(name):
+    return OTHER_MIN_CONF if canonical(name) == "other_corruption" else 0.0
 IMGSZ = int(os.getenv("ROADWATCH_IMGSZ", "640"))
 AUGMENT = os.getenv("ROADWATCH_AUGMENT", "0").strip().lower() in {"1", "true", "yes"}
 
@@ -136,9 +164,16 @@ def _paired_detections(pil, W, H):
     import numpy as np
     from pairing import pad_box, pair
 
+    from pairing import drop_on_objects
+
     rgb = np.asarray(pil)
-    boxes = _yolo_boxes(pil, CONF_THRESHOLD)
+    boxes = [b for b in _yolo_boxes(pil, CONF_THRESHOLD) if b["confidence"] >= _min_conf(b["class_name"])]
     masks = seg_model.predict(pil, threshold=PAIR_SEG_CONF, return_masks=True)
+    objects = _non_road_objects(pil)
+    boxes, n1 = drop_on_objects(boxes, objects, "xyxy")
+    masks, n2 = drop_on_objects(masks, objects, "xyxy")
+    if n1 or n2:
+        log.info("Non-road filter: %d vehicle/person boxes, dropped %d boxes and %d masks on them", len(objects), n1, n2)
 
     def seg_on_crop(box):
         x1, y1, x2, y2 = pad_box(box, W, H)
@@ -158,6 +193,7 @@ def _paired_detections(pil, W, H):
         return _yolo_boxes(pil.crop((x1, y1, x2, y2)), CROP_DET_CONF, x1, y1)
 
     defects = pair(rgb, boxes, masks, seg_on_crop, det_on_crop, extra_conf=SEG_EXTRA_CONF)
+    defects = [d for d in defects if d["confidence"] >= _min_conf(d["class_name"])]
     detections = []
     for d in defects:
         x1, y1, x2, y2 = d["xyxy"]
@@ -176,6 +212,7 @@ def _paired_detections(pil, W, H):
             "polygon":             d["polygon"],
             "box_source":          d["box_source"],
             "mask_source":         d["mask_source"],
+            "merged_count":        d.get("merged_count", 1),
         })
     log.info("Paired: %d YOLO boxes, %d RF-DETR masks -> %d defects (each with box + mask); sources %s",
              len(boxes), len(masks), len(detections),

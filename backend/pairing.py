@@ -13,8 +13,13 @@ Rules
        a. YOLO is run again on a crop around the mask with a low threshold and its best-matching
           box is used;
        b. if YOLO still finds nothing there, the tight box around the mask is used.
+  3. Defects whose boxes overlap, or sit inside each other, are combined into one defect.
 
-So no defect is ever shown with only a box or only a mask. Each defect records where its box
+  3. A YOLO box that RF-DETR does not confirm (its mask had to come from image processing) is
+     kept only when YOLO alone is at least 40 % sure - weak, unconfirmed boxes are dropped.
+  4. Boxes that overlap or sit inside each other are merged into ONE defect.
+
+So no defect is ever shown with only a box or only a mask, and no defect is drawn twice. Each defect records where its box
 and mask came from ("box_source", "mask_source") for transparency.
 
 Masks are boolean numpy arrays at full image size; boxes are pixel [x1, y1, x2, y2].
@@ -92,15 +97,22 @@ def classic_mask(rgb: np.ndarray, box) -> np.ndarray:
     return out
 
 
-def pair(rgb, boxes, masks, seg_on_crop=None, det_on_crop=None, extra_conf=0.4):
+MERGE_IOU = 0.15           # same type: boxes overlapping this much are one defect
+MERGE_CONTAIN = 0.4        # same type: or the smaller box is this much inside the bigger one
+MERGE_CONTAIN_OTHER = 0.7  # different types: only when one box is almost entirely inside the other
+
+
+def pair(rgb, boxes, masks, seg_on_crop=None, det_on_crop=None, extra_conf=0.4, solo_conf=0.4):
     """
     rgb:    HxWx3 uint8 image
     boxes:  YOLO detections [{"xyxy": [x1,y1,x2,y2], "class_name", "confidence"}]
     masks:  RF-DETR segments [{"mask": HxW bool, "class_name", "confidence"}]
     seg_on_crop(box) -> list of masks (full-size bool arrays) found by RF-DETR in a crop, or None
     det_on_crop(box) -> list of {"xyxy", "class_name", "confidence"} found by YOLO in a crop, or None
+    solo_conf: a YOLO box whose mask RF-DETR could not confirm is kept only at this confidence
     Returns defects: [{"xyxy", "polygon", "class_name", "confidence", "box_source", "mask_source",
-                       "mask_confidence"}]
+                       "mask_confidence", "merged_count"?}]
+    Overlapping or nested boxes are merged into one defect (see should_merge).
     """
     h, w = rgb.shape[:2]
     covered = np.zeros(len(masks), float)       # pixels of each mask inside some YOLO box
@@ -130,12 +142,11 @@ def pair(rgb, boxes, masks, seg_on_crop=None, det_on_crop=None, extra_conf=0.4):
         if source is None:
             union = classic_mask(rgb, box)
             source = "image_outline"
-        poly = mask_to_polygon(union)
-        if len(poly) < 3:                       # degenerate: use the box itself as the outline
-            x1, y1, x2, y2 = box
-            poly = [[x1 / w, y1 / h], [x2 / w, y1 / h], [x2 / w, y2 / h], [x1 / w, y2 / h]]
+        if union.sum() < 3:                     # degenerate: the box itself is the outline
+            x1, y1, x2, y2 = clip_box(box, w, h)
+            union[y1:y2, x1:x2] = True
             source = "box"
-        defects.append({**det, "polygon": poly, "box_source": "yolo", "mask_source": source,
+        defects.append({**det, "mask": union, "box_source": "yolo", "mask_source": source,
                          "mask_confidence": round(best_conf, 4) if best_conf else None})
 
     # 2. every confident mask that no box covers gets a box around it
@@ -148,12 +159,112 @@ def pair(rgb, boxes, masks, seg_on_crop=None, det_on_crop=None, extra_conf=0.4):
             cands = [d for d in (det_on_crop(mb) or []) if box_iou(d["xyxy"], mb) >= 0.3]
             if cands:
                 box, src = max(cands, key=lambda d: box_iou(d["xyxy"], mb))["xyxy"], "yolo_crop"
-        poly = mask_to_polygon(inside(seg["mask"], box) if src == "yolo_crop" else seg["mask"])
-        if len(poly) < 3:
-            poly = mask_to_polygon(seg["mask"])
-        if len(poly) < 3:
-            continue
+        m = inside(seg["mask"], box) if src == "yolo_crop" else seg["mask"]
+        if m.sum() < 3:
+            m = seg["mask"]
         defects.append({"xyxy": [float(v) for v in box], "class_name": seg["class_name"],
-                        "confidence": seg["confidence"], "polygon": poly, "box_source": src,
+                        "confidence": seg["confidence"], "mask": m, "box_source": src,
                         "mask_source": "rfdetr", "mask_confidence": seg["confidence"]})
-    return defects
+
+    # 3. a YOLO box that RF-DETR does not confirm must be strong on its own
+    defects = [d for d in defects
+               if d["mask_source"] in ("rfdetr", "rfdetr_crop") or d["confidence"] >= solo_conf]
+
+    # 4. overlapping / nested boxes are one defect
+    defects = merge_overlapping(defects, w, h)
+
+    # 5. outlines
+    out = []
+    for d in defects:
+        poly = mask_to_polygon(d.pop("mask"))
+        if len(poly) < 3:
+            x1, y1, x2, y2 = d["xyxy"]
+            poly = [[x1 / w, y1 / h], [x2 / w, y1 / h], [x2 / w, y2 / h], [x1 / w, y2 / h]]
+        out.append({**d, "polygon": poly})
+    return out
+
+
+def _area(b):
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+def _overlap(a, b):
+    """(IoU, intersection / smaller box area)"""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    if inter <= 0:
+        return 0.0, 0.0
+    union = _area(a) + _area(b) - inter
+    return inter / union, inter / max(1e-9, min(_area(a), _area(b)))
+
+
+def should_merge(a, b) -> bool:
+    """Same damage type: merge when the boxes overlap at all noticeably (IoU >= 0.15) or one
+    sits mostly inside the other (>= 40 %). Different types: merge only when one box is almost
+    entirely inside the other (>= 70 %), e.g. a crack drawn inside a pothole's box."""
+    from scoring import canonical
+
+    iou, contain = _overlap(a["xyxy"], b["xyxy"])
+    if canonical(a["class_name"]) == canonical(b["class_name"]):
+        return iou >= MERGE_IOU or contain >= MERGE_CONTAIN
+    return contain >= MERGE_CONTAIN_OTHER
+
+
+def merge_overlapping(defects, w, h):
+    """Repeatedly join defects whose boxes overlap (see should_merge) into one: the box is the
+    union of the boxes, the mask the union of the masks (small gaps closed), the damage type the
+    more harmful one, the confidence the highest."""
+    import cv2
+    from scoring import type_weight
+
+    items = list(defects)
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i], items[j]
+                if not should_merge(a, b):
+                    continue
+                worse = a if type_weight(a["class_name"]) >= type_weight(b["class_name"]) else b
+                mask = a["mask"] | b["mask"]
+                k = max(3, int(0.015 * max(w, h)) | 1)       # join pieces a few pixels apart
+                mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)).astype(bool)
+                merged = {
+                    **worse,
+                    "xyxy": [min(a["xyxy"][0], b["xyxy"][0]), min(a["xyxy"][1], b["xyxy"][1]),
+                             max(a["xyxy"][2], b["xyxy"][2]), max(a["xyxy"][3], b["xyxy"][3])],
+                    "confidence": max(a["confidence"], b["confidence"]),
+                    "mask": inside(mask, [min(a["xyxy"][0], b["xyxy"][0]), min(a["xyxy"][1], b["xyxy"][1]),
+                                          max(a["xyxy"][2], b["xyxy"][2]), max(a["xyxy"][3], b["xyxy"][3])]),
+                    "box_source": a["box_source"] if a["box_source"] == b["box_source"] else "merged",
+                    "mask_source": a["mask_source"] if a["mask_source"] == b["mask_source"] else "merged",
+                    "merged_count": a.get("merged_count", 1) + b.get("merged_count", 1),
+                }
+                items = [x for k_, x in enumerate(items) if k_ not in (i, j)] + [merged]
+                changed = True
+                break
+            if changed:
+                break
+    return items
+
+
+def inside_share(box, other):
+    """Share of `box` that lies inside `other`."""
+    ix = max(0.0, min(box[2], other[2]) - max(box[0], other[0]))
+    iy = max(0.0, min(box[3], other[3]) - max(box[1], other[1]))
+    return ix * iy / max(1e-9, _area(box))
+
+
+def drop_on_objects(items, objects, key="xyxy", share=0.5):
+    """Remove detections that lie mostly (>= 50 %) on a vehicle or person, i.e. not on the road
+    surface. items: dicts with a pixel box under `key`, or a boolean mask under "mask"."""
+    if not objects:
+        return list(items), 0
+    kept = []
+    for it in items:
+        box = it[key] if key in it else mask_box(it["mask"])
+        if not any(inside_share(box, o) >= share for o in objects):
+            kept.append(it)
+    return kept, len(items) - len(kept)

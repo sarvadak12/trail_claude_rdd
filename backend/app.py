@@ -219,6 +219,56 @@ def _paired_detections(pil, W, H):
              sorted({(d["box_source"], d["mask_source"]) for d in detections}))
     return detections
 
+PIPELINE_VERSION = "2026-12-11b (merge + vehicle filter in every mode)"
+
+
+def _post_process(detections, pil, W, H):
+    """Applied in EVERY mode, right before scoring:
+       1. 'other corruption' needs OTHER_MIN_CONF,
+       2. damage lying mostly on a vehicle / person is dropped,
+       3. overlapping or nested defects are merged into one (pairing.merge_overlapping)."""
+    import numpy as np
+    import cv2
+    from pairing import drop_on_objects, merge_overlapping
+    from rfdetr_seg import mask_to_polygon
+
+    dets = [d for d in detections if d["confidence"] >= _min_conf(d["class_name"])]
+    objects = _non_road_objects(pil)
+    for d in dets:
+        d["xyxy"] = list(d["bbox_pixel"])
+    dets, dropped = drop_on_objects(dets, objects, "xyxy")
+    if not dets:
+        return []
+    items = []
+    for d in dets:
+        m = np.zeros((H, W), np.uint8)
+        if d.get("polygon"):
+            pts = np.array([[x * W, y * H] for x, y in d["polygon"]], np.int32)
+            cv2.fillPoly(m, [pts], 1)
+        if not m.any():
+            x1, y1, x2, y2 = [int(round(v)) for v in d["xyxy"]]
+            m[max(0, y1):max(0, y2), max(0, x1):max(0, x2)] = 1
+        items.append({**d, "mask": m.astype(bool), "box_source": d.get("box_source", "model"),
+                      "mask_source": d.get("mask_source", "model")})
+    merged = merge_overlapping(items, W, H)
+    out = []
+    for d in merged:
+        mask = d.pop("mask")
+        x1, y1, x2, y2 = d.pop("xyxy")
+        bw, bh = (x2 - x1) / W, (y2 - y1) / H
+        poly = mask_to_polygon(mask) or d.get("polygon")
+        d.update({
+            "bbox": [round(v, 4) for v in ((x1 + x2) / 2 / W, (y1 + y2) / 2 / H, bw, bh)],
+            "bbox_pixel": [round(v, 1) for v in (x1, y1, x2, y2)],
+            "bbox_area_ratio": round(bw * bh, 4),
+            "affected_area_ratio": round(bw * bh, 4),
+            "polygon": poly,
+        })
+        out.append(d)
+    log.info("Post-process: %d -> %d defects (%d on vehicles/people dropped, merged overlaps)",
+             len(detections), len(out), dropped)
+    return out
+
 # Scoring (quality score, category, severity) lives in scoring.py.
 
 # ── endpoints ───────────────────────────────────────────────────────────────
@@ -234,6 +284,8 @@ def health():
         "imgsz": IMGSZ,
         "augment": AUGMENT,
         "scoring_version": SCORING_VERSION,
+        "pipeline_version": PIPELINE_VERSION,
+        "object_filter": OBJECT_MODEL_PATH or None,
         "segmentation_model": SEG_MODEL_PATH if seg_model is not None else None,
         "seg_only": bool(SEG_ONLY and seg_model is not None and _SEG_IS_RFDETR),
         "mode": ("rfdetr_only" if SEG_ONLY else "yolo_boxes+rfdetr_masks (paired)") if (seg_model is not None and _SEG_IS_RFDETR) else "yolo_only",
@@ -345,6 +397,8 @@ async def predict(image: UploadFile = File(...)):
         log.info("Segmentation: %d outlines, %d matched a box, %d defects with box + outline",
                  found, matched, len(detections))
 
+    detections = _post_process(detections, pil, orig_w, orig_h)
+
     # With an outline, the damaged area is the outline's area, not the (larger) box area.
     for d in detections:
         if d.get("polygon"):
@@ -408,6 +462,7 @@ async def predict(image: UploadFile = File(...)):
         "summary":         summary,
         "recommendations": assessment["recommendations"],
         "segments":        segments,              # outlines that matched no detection box
+        "pipeline_version": PIPELINE_VERSION,
         "segmentation_model": SEG_MODEL_PATH if seg_model is not None else None,
         "image_width":     orig_w,
         "image_height":    orig_h,

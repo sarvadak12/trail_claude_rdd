@@ -10,14 +10,21 @@ Replaces Supabase. Holds:
   notifications      per-user messages (optional)
 
 Geolocation: each report stores latitude/longitude. A new report joins the nearest
-patch whose centre is within 75 m (great-circle / haversine distance), otherwise a
-new patch is created at that point. Images are files on disk (backend/uploads/);
-the database stores their URL path.
+patch of the SAME ROAD whose centre is within that patch's grouping radius
+(GROUP_RADIUS_M = 50 m for new patches; older patches keep the radius stored on
+them). "Same road" means the same OpenStreetMap way or the same road name; reports
+from a different road at the same spot (junction, flyover) start their own patch.
+Otherwise a new patch is created at that point. Road names, their source
+(osm / address_lookup / photo_stamp / user_entered / place_text / admin / unknown)
+and the address come from osm_match.py. Admin-renamed names are locked.
+Images are files on disk (backend/uploads/); the database stores their URL path.
 
 Only the Python standard library is used. Command line (run inside backend/):
     python db.py make-admin you@example.com
     python db.py make-user you@example.com
     python db.py reset-password you@example.com NewPassword123
+    python db.py backfill-osm [limit]        OSM-match patches that have no OSM status yet (locked names kept)
+    python db.py find-duplicates             list patches that look like duplicates (report only, no merge)
 """
 
 from __future__ import annotations
@@ -37,11 +44,13 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+import osm_match
 from scoring import canonical, score_to_category
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("ROADWATCH_DB", os.path.join(HERE, "roadwatch.db"))
-GROUP_RADIUS_M = 50.0              # a segment is ~100 m of one road (50 m either side of its centre)
+GROUP_RADIUS_M = 50.0              # a segment is ~100 m of one road (50 m either side of its centre).
+                                   # The schema default below (75.0) is never used: every insert passes this value.
 TOKEN_TTL_S = 7 * 24 * 3600        # stay signed in for a week
 TREND_THRESHOLD = 5.0              # score change treated as noise
 
@@ -200,10 +209,90 @@ def connect():
             conn.close()
 
 
+# Columns added after the first release. Added with ALTER TABLE ... ADD COLUMN (never dropped or rewritten),
+# so existing rows, ids and relationships are untouched. NULL on old rows means "not recorded".
+MIGRATIONS = {
+    "road_areas": [
+        ("name_source", "TEXT"),             # osm | address_lookup | photo_stamp | user_entered | place_text | admin | unknown
+        ("name_reason", "TEXT"),             # why that source was used (fallback reason)
+        ("name_locked", "INTEGER NOT NULL DEFAULT 0"),   # 1 = admin-renamed: automatic matching never changes it
+        ("osm_status", "TEXT"),              # confirmed | ambiguous | unnamed_road | no_road_nearby | unavailable | disabled
+        ("osm_reason", "TEXT"),
+        ("osm_way_id", "TEXT"),              # set only for a reliable match (confirmed or unnamed_road)
+        ("osm_highway", "TEXT"),
+        ("osm_distance_m", "REAL"),
+        ("locality", "TEXT"),
+        ("district", "TEXT"),
+        ("state", "TEXT"),
+        ("postcode", "TEXT"),
+        ("full_address", "TEXT"),
+        ("renamed_by", "TEXT"),              # users.id of the admin who renamed it
+        ("renamed_at", "TEXT"),
+    ],
+    "road_reports": [
+        ("road_name", "TEXT"),               # road resolved for this photo (the patch name may differ)
+        ("road_name_source", "TEXT"),
+        ("osm_status", "TEXT"),
+        ("osm_way_id", "TEXT"),
+        ("address_json", "TEXT"),            # {locality, city, district, state, postcode, full_address}
+    ],
+}
+
+
+def _missing_columns(conn) -> list[tuple[str, str, str]]:
+    missing = []
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        missing += [(table, c, t) for c, t in cols if c not in have]
+    return missing
+
+
+def backup_db(reason: str = "backup") -> str | None:
+    """Consistent copy of the database next to it (SQLite online backup). Returns the path."""
+    if not os.path.exists(DB_PATH) or os.path.getsize(DB_PATH) == 0:
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = f"{os.path.splitext(DB_PATH)[0]}.{reason}-{stamp}.db"
+    src = sqlite3.connect(DB_PATH)
+    dst = sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return target
+
+
+def migrate() -> list[str]:
+    """Add missing columns. Safe to run any number of times; backs up the file first when it changes anything."""
+    with _lock:
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            missing = _missing_columns(conn)
+        finally:
+            conn.close()
+    if not missing:
+        return []
+    had_data = False
+    with connect() as conn:
+        had_data = conn.execute("SELECT COUNT(*) FROM road_areas").fetchone()[0] > 0 or \
+            conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+    if had_data:
+        path = backup_db("pre-migration")
+        if path:
+            print(f"RoadWatch: database backed up to {path} before adding columns.", file=sys.stderr)
+    with connect() as conn:
+        for table, col, decl in _missing_columns(conn):     # re-check inside the lock
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        conn.execute("CREATE INDEX IF NOT EXISTS road_areas_osm_way_idx ON road_areas (osm_way_id)")
+    return [f"{t}.{c}" for t, c, _ in missing]
+
+
 def init_db() -> None:
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
+    migrate()
 
 
 # ── passwords & tokens ─────────────────────────────────────────────────────
@@ -394,41 +483,90 @@ def valid_coords(lat, lng) -> bool:
 
 
 _ROAD_WORDS = {"road", "rd", "marg", "street", "st", "highway", "hwy", "lane", "ln", "path"}
+# Words that show a comma-separated part is the road (used to find it inside a longer place name).
+# Not stripped from the key: "X Flyover" and "X Road" are different roads.
+_ROADISH = _ROAD_WORDS | {"flyover", "bridge", "chowk", "bypass", "expressway", "nh", "sh", "avenue", "ave"}
+
+
+def _words(text) -> list[str]:
+    return "".join(ch if ch.isalnum() else " " for ch in str(text or "").lower()).split()
 
 
 def road_key(name) -> str | None:
-    """'Karve Rd.' and 'karve road' -> 'karve'. None for unnamed roads."""
-    words = [w for w in "".join(ch if ch.isalnum() else " " for ch in str(name or "").lower()).split()
-             if w not in _ROAD_WORDS]
+    """
+    'Karve Rd.' and 'karve road' -> 'karve'. None for unnamed roads.
+    Older patches were named with the whole place text ("Sinhgad Rd, Nanded Fata, Pune");
+    for those the part that names the road is used, so the locality does not split one road in two.
+    """
+    text = str(name or "")
+    parts = [p.strip() for p in text.split(",") if p.strip() and not p.strip().replace("/", "").isdigit()]
+    if len(parts) > 1:
+        text = next((p for p in parts if any(w in _ROADISH for w in _words(p))), parts[0])
+    words = [w for w in _words(text) if w not in _ROAD_WORDS]
     key = " ".join(words)
-    return key if key and key not in ("unknown",) else None
+    return key if key and key not in ("unknown", "unnamed") else None
 
 
-def find_or_create_area(conn, lat: float, lng: float, road_name=None, city=None) -> str | None:
+def _identity(road_name, way_id) -> tuple:
+    return (way_id or None, road_key(road_name))
+
+
+def _same_road(a: tuple, b: tuple):
+    """True / False when both sides are known, None when one side has no road identity."""
+    (way_a, key_a), (way_b, key_b) = a, b
+    if way_a and way_b and way_a == way_b:
+        return True
+    if key_a and key_b:
+        return key_a == key_b          # one road is often split into several OSM ways: the name decides
+    if way_a and way_b:
+        return False                   # two different unnamed ways
+    return None
+
+
+def find_or_create_area(conn, lat: float, lng: float, road_name=None, city=None, info: dict | None = None) -> str | None:
+    """
+    Patch for a new report. Distance alone is not enough: a report joins a patch within the radius only when
+    it is the same road (same OSM way or same road name). When one side has no road identity:
+      - an unnamed report joins an unnamed patch, or the nearest patch when only one road is around;
+      - a named report joins an unnamed patch only when no other named road is within the radius
+        (the patch then takes its name, unless an admin locked it).
+    Existing patches are never merged here.
+    """
     if not valid_coords(lat, lng):
         return None
+    info = info or {}
+    way = info.get("osm_way_id") if info.get("osm_status") in ("confirmed", "unnamed_road") else None
+    mine = _identity(road_name, way)
     # Cheap bounding-box pre-filter (~0.01 deg is >1 km), then exact distance.
-    candidates = conn.execute(
-        "SELECT id, centre_lat, centre_lng, grouping_radius_meters FROM road_areas"
+    rows = conn.execute(
+        "SELECT id, centre_lat, centre_lng, grouping_radius_meters, road_name, osm_way_id FROM road_areas"
         " WHERE centre_lat BETWEEN ? AND ? AND centre_lng BETWEEN ? AND ?",
         (lat - 0.01, lat + 0.01, lng - 0.01, lng + 0.01),
     ).fetchall()
-    best, best_d = None, None
-    name = road_key(road_name)
-    names = {}
-    if name and candidates:
-        marks = ",".join("?" * len(candidates))
-        names = {r["id"]: road_key(r["road_name"]) for r in conn.execute(
-            f"SELECT id, road_name FROM road_areas WHERE id IN ({marks})", [c["id"] for c in candidates]).fetchall()}
-    for c in candidates:
-        other = names.get(c["id"])
-        if name and other and other != name:
-            continue   # same spot but a different road (e.g. at a junction): keep segments apart
+    near = []
+    for c in rows:
         d = haversine_m(lat, lng, c["centre_lat"], c["centre_lng"])
-        if d <= (c["grouping_radius_meters"] or GROUP_RADIUS_M) and (best_d is None or d < best_d):
-            best, best_d = c["id"], d
+        if d <= (c["grouping_radius_meters"] or GROUP_RADIUS_M):
+            near.append((d, c, _identity(c["road_name"], c["osm_way_id"])))
+    near.sort(key=lambda x: x[0])
+
+    best = None
+    same = [x for x in near if _same_road(mine, x[2]) is True]
+    if same:
+        best = same[0][1]["id"]
+    elif near:
+        unnamed = [x for x in near if not x[2][0] and not x[2][1]]
+        if not mine[0] and not mine[1]:
+            roads = {x[2] for x in near if x[2][0] or x[2][1]}
+            if unnamed:
+                best = unnamed[0][1]["id"]
+            elif len(roads) == 1:
+                best = near[0][1]["id"]          # only one road here: an unnamed photo belongs to it
+        elif unnamed and not any(_same_road(mine, x[2]) is False for x in near):
+            best = unnamed[0][1]["id"]
     if best:
         return best
+
     aid, ts = new_id(), now()
     conn.execute(
         "INSERT INTO road_areas (id, road_name, city, centre_lat, centre_lng, grouping_radius_meters,"
@@ -437,7 +575,161 @@ def find_or_create_area(conn, lat: float, lng: float, road_name=None, city=None)
         (aid, (road_name or "").strip() or "Unknown Road", (city or "").strip() or "Unknown City",
          lat, lng, GROUP_RADIUS_M, ts, ts, ts, ts),
     )
+    _apply_identity(conn, aid, road_name, city, info, new_area=True)
     return aid
+
+
+_ADDRESS_FIELDS = ("locality", "district", "state", "postcode", "full_address")
+
+
+def _apply_identity(conn, area_id: str, road_name, city, info: dict, new_area: bool = False) -> None:
+    """
+    Record name source, OSM result and address on a patch.
+      - Address parts only fill gaps (never overwrite what is stored).
+      - The road name changes only when the patch is not admin-locked AND either it has no name yet,
+        or the new name is an OSM-confirmed match for the same road while the stored one was not.
+    """
+    a = conn.execute("SELECT * FROM road_areas WHERE id = ?", (area_id,)).fetchone()
+    if a is None:
+        return
+    sets, args = [], []
+    for k in _ADDRESS_FIELDS:
+        if info.get(k) and not a[k]:
+            sets.append(f"{k} = ?"); args.append(info[k])
+    if city and (not a["city"] or a["city"] == "Unknown City"):
+        sets.append("city = ?"); args.append(city)
+
+    locked = bool(a["name_locked"])
+    new_name = (road_name or "").strip() or None
+    src = info.get("name_source") or ("place_text" if new_name else "unknown")
+    stored_key = road_key(a["road_name"])
+    take_name = take_osm = False
+    if not locked:
+        if new_area:
+            take_name = take_osm = True
+        elif new_name and stored_key is None:
+            take_name = take_osm = True                                   # unnamed patch learns its name
+        elif src == "osm" and a["osm_status"] != "confirmed" and (
+                road_key(new_name) == stored_key or (info.get("osm_way_id") and info.get("osm_way_id") == a["osm_way_id"])):
+            take_name = take_osm = True                                   # same road, now OSM-confirmed
+        elif a["osm_status"] in (None, "unavailable", "disabled") and info.get("osm_status") not in (
+                None, "unavailable", "disabled"):
+            take_osm = True                       # first real OSM result (earlier check failed or never ran)
+            if src == "osm" and new_name and (stored_key is None or road_key(new_name) == stored_key):
+                take_name = True
+    if take_name:
+        sets += ["road_name = ?", "name_source = ?", "name_reason = ?"]
+        args += [new_name or "Unknown Road", src if new_name else "unknown", info.get("name_reason")]
+    if take_osm:
+        for k in ("osm_status", "osm_reason", "osm_way_id", "osm_highway", "osm_distance_m"):
+            sets.append(f"{k} = ?"); args.append(info.get(k))
+    if sets:
+        conn.execute(f"UPDATE road_areas SET {', '.join(sets)}, updated_at = ? WHERE id = ?", args + [now(), area_id])
+
+
+def rename_area(area_id: str, viewer: dict | None, road_name=None, city=None, locked=None) -> dict:
+    """
+    Admin only (checked here as well as in the API). Sets the name, records source = admin and locks it so
+    automatic matching and backfills never overwrite it. locked=False hands the name back to automatic matching.
+    """
+    if not viewer:
+        raise DBError("Sign in first.", 401)
+    if viewer.get("role") != "admin":
+        raise DBError("Only admins can rename road areas.", 403)
+    with connect() as conn:
+        # role is re-read from the database: a demoted admin's old token stops working at once
+        row = conn.execute("SELECT role FROM users WHERE id = ?", (viewer.get("id"),)).fetchone()
+        if row is None or row["role"] != "admin":
+            raise DBError("Only admins can rename road areas.", 403)
+        area = conn.execute("SELECT id FROM road_areas WHERE id = ?", (area_id,)).fetchone()
+        if area is None:
+            raise DBError("Road not found.", 404)
+        sets, args = [], []
+        if road_name is not None:
+            name = " ".join(str(road_name).split())
+            if not 2 <= len(name) <= 120:
+                raise DBError("Road name must be 2 to 120 characters.")
+            sets += ["road_name = ?", "name_source = 'admin'", "name_reason = ?", "name_locked = 1",
+                     "renamed_by = ?", "renamed_at = ?"]
+            args += [name, "Renamed by an admin.", viewer["id"], now()]
+        if city is not None:
+            c = " ".join(str(city).split())
+            if len(c) > 120:
+                raise DBError("City must be at most 120 characters.")
+            sets.append("city = ?"); args.append(c or "Unknown City")
+        if locked is not None and road_name is None:
+            sets.append("name_locked = ?"); args.append(1 if locked else 0)
+        if not sets:
+            raise DBError("Send road_name, city or name_locked.")
+        conn.execute(f"UPDATE road_areas SET {', '.join(sets)}, updated_at = ? WHERE id = ?", args + [now(), area_id])
+    return get_area(area_id)
+
+
+def rematch_area(area_id: str, viewer: dict | None) -> dict:
+    """Admin only: run OSM matching again for a patch centre. A locked name is kept; OSM fields are refreshed."""
+    if not viewer or viewer.get("role") != "admin":
+        raise DBError("Only admins can re-check road areas.", 403 if viewer else 401)
+    a = get_area(area_id)
+    info = osm_match.resolve_location(a["centre_lat"], a["centre_lng"], {"location": None})
+    with connect() as conn:
+        _store_rematch(conn, area_id, info)
+    return get_area(area_id)
+
+
+def _store_rematch(conn, area_id: str, info: dict) -> None:
+    a = conn.execute("SELECT * FROM road_areas WHERE id = ?", (area_id,)).fetchone()
+    sets = [f"{k} = ?" for k in ("osm_status", "osm_reason", "osm_way_id", "osm_highway", "osm_distance_m")]
+    args = [info.get(k) for k in ("osm_status", "osm_reason", "osm_way_id", "osm_highway", "osm_distance_m")]
+    for k in _ADDRESS_FIELDS:
+        if info.get(k) and not a[k]:
+            sets.append(f"{k} = ?"); args.append(info[k])
+    if info.get("city") and (not a["city"] or a["city"] == "Unknown City"):
+        sets.append("city = ?"); args.append(info["city"])
+    if not a["name_locked"] and info.get("road_name") and (
+            info["name_source"] == "osm" or road_key(a["road_name"]) is None):
+        sets += ["road_name = ?", "name_source = ?", "name_reason = ?"]
+        args += [info["road_name"], info["name_source"], info["name_reason"]]
+    conn.execute(f"UPDATE road_areas SET {', '.join(sets)}, updated_at = ? WHERE id = ?", args + [now(), area_id])
+
+
+def backfill_osm(limit: int = 100) -> dict:
+    """Command line: OSM-match patches not checked yet (or checked while OSM was off/unreachable).
+    Backs up the database first. Locked (admin-renamed) names are never changed."""
+    if not osm_match.enabled():
+        raise DBError("OpenStreetMap lookups are turned off (ROADWATCH_OSM=0).")
+    with connect() as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM road_areas WHERE osm_status IS NULL OR osm_status IN ('unavailable', 'disabled')"
+            " ORDER BY created_at LIMIT ?", (limit,)).fetchall()]
+    if ids:
+        backup_db("pre-backfill")
+    done = {"checked": 0, "confirmed": 0}
+    for aid in ids:
+        a = get_area(aid)
+        info = osm_match.resolve_location(a["centre_lat"], a["centre_lng"], {})
+        with connect() as conn:
+            _store_rematch(conn, aid, info)
+        done["checked"] += 1
+        done["confirmed"] += info["osm_status"] == "confirmed"
+    return done
+
+
+def find_duplicate_areas() -> list[dict]:
+    """Report only: pairs of patches of the same road whose centres are within either radius. Nothing is merged."""
+    with connect() as conn:
+        rows = conn.execute("SELECT id, road_name, city, centre_lat, centre_lng, grouping_radius_meters,"
+                            " osm_way_id, report_count FROM road_areas").fetchall()
+    out = []
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            d = haversine_m(a["centre_lat"], a["centre_lng"], b["centre_lat"], b["centre_lng"])
+            if d > max(a["grouping_radius_meters"] or GROUP_RADIUS_M, b["grouping_radius_meters"] or GROUP_RADIUS_M):
+                continue
+            if _same_road(_identity(a["road_name"], a["osm_way_id"]), _identity(b["road_name"], b["osm_way_id"])):
+                out.append({"a": a["id"], "a_name": a["road_name"], "a_reports": a["report_count"],
+                            "b": b["id"], "b_name": b["road_name"], "b_reports": b["report_count"],
+                            "distance_m": round(d, 1)})
+    return out
 
 
 def refresh_area(conn, area_id: str | None) -> None:
@@ -489,7 +781,8 @@ def _text(v):
     return v.strip() if isinstance(v, str) and v.strip() else None
 
 
-def save_report(data: dict, user: dict | None, image_path: str | None, scored: dict | None) -> str:
+def save_report(data: dict, user: dict | None, image_path: str | None, scored: dict | None,
+                resolved: dict | None = None) -> str:
     """
     Insert one report (+ its detections, road patch and history row).
 
@@ -497,6 +790,9 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
     user    : signed-in user or None (anonymous manual report)
     image_path : URL path of the stored photo, e.g. "/uploads/reports/<id>.jpg"
     scored  : scoring.assess() result for analysed reports; None for manual reports
+    resolved: osm_match.resolve_location() result (road name + source, OSM status, address). The API
+              computes it before calling (network lookups stay outside the database lock). When None,
+              it is built from the fields the app sent, without any network call.
 
     Safe to call twice with the same id (a retry or double click): the existing
     report is kept and its id returned.
@@ -515,6 +811,11 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
         if has_coords else "no_location"
     )
     ts = now()
+    if has_coords and resolved is None:
+        resolved = osm_match.resolve_location(lat, lng, data, use_network=False)
+    resolved = resolved or {}
+    address = {k: resolved.get(k) for k in ("locality", "city", "district", "state", "postcode", "full_address")
+               if resolved.get(k)}
 
     with connect() as conn:
         existing = conn.execute("SELECT user_id FROM road_reports WHERE id = ?", (rid,)).fetchone()
@@ -523,7 +824,10 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
                 raise DBError("A report with this id already exists.", 409)
             return rid
 
-        area_id = find_or_create_area(conn, lat, lng, data.get("location"), data.get("city")) if has_coords else None
+        area_id = None
+        if has_coords:
+            area_id = find_or_create_area(conn, lat, lng, resolved.get("road_name"), resolved.get("city"), resolved)
+            _apply_identity(conn, area_id, resolved.get("road_name"), resolved.get("city"), resolved)
 
         detections = scored["breakdown"] if scored else []
         raw_dets = data.get("detections") if isinstance(data.get("detections"), list) else []
@@ -533,8 +837,9 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
             "INSERT INTO road_reports (id, user_id, road_area_id, image_url, image_hash, latitude, longitude,"
             " location_source, location_accuracy_meters, authenticity_status, road_quality_score,"
             " quality_category, processing_status, model_version, scoring_version, is_public, name, email,"
-            " location, damage_type, description, confidence, detections, capture_time, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " location, damage_type, description, confidence, detections, capture_time, created_at, updated_at,"
+            " road_name, road_name_source, osm_status, osm_way_id, address_json)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 rid, (user or {}).get("id"), area_id, image_path, _text(data.get("image_hash")),
                 lat if has_coords else None, lng if has_coords else None,
@@ -558,6 +863,9 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
                     for d in detections
                 ]),
                 _text(data.get("capture_time")), ts, ts,
+                resolved.get("road_name"), resolved.get("name_source") if has_coords else None,
+                resolved.get("osm_status"), resolved.get("osm_way_id"),
+                json.dumps(address) if address else None,
             ),
         )
 
@@ -623,19 +931,25 @@ def _serialize_reports(conn, rows, voter: str | None = None) -> list[dict]:
             mine[v["report_id"]] = v["value"]
     out = []
     for r in rows:
-        item = {k: r[k] for k in r.keys() if k not in ("full_name", "road_name", "city")}
+        item = {k: r[k] for k in r.keys()
+                if k not in ("full_name", "area_road_name", "area_city", "area_name_source", "area_osm_status",
+                             "address_json")}
+        item["address"] = json.loads(r["address_json"]) if r["address_json"] else None
         item["votes"] = {**votes.get(r["id"], {"confirms": 0, "disputes": 0}), "mine": mine.get(r["id"], 0)}
         item["is_public"] = bool(r["is_public"])
         item["detections"] = json.loads(r["detections"] or "[]")
         item["profiles"] = {"full_name": r["full_name"]} if r["user_id"] else None
-        item["road_areas"] = {"road_name": r["road_name"], "city": r["city"]} if r["road_area_id"] else None
+        item["road_areas"] = {"road_name": r["area_road_name"], "city": r["area_city"],
+                              "name_source": r["area_name_source"], "osm_status": r["area_osm_status"]} \
+            if r["road_area_id"] else None
         item["damage_detections"] = dets.get(r["id"], [])
         out.append(item)
     return out
 
 
 _REPORT_SELECT = (
-    "SELECT r.*, u.full_name, a.road_name, a.city FROM road_reports r"
+    "SELECT r.*, u.full_name, a.road_name AS area_road_name, a.city AS area_city,"
+    " a.name_source AS area_name_source, a.osm_status AS area_osm_status FROM road_reports r"
     " LEFT JOIN users u ON u.id = r.user_id"
     " LEFT JOIN road_areas a ON a.id = r.road_area_id"
 )
@@ -850,6 +1164,14 @@ if __name__ == "__main__":
         elif len(sys.argv) == 4 and sys.argv[1] == "reset-password":
             u = reset_password(sys.argv[2], sys.argv[3])
             print(f"Password changed for {u['email']}.")
+        elif len(sys.argv) in (2, 3) and sys.argv[1] == "backfill-osm":
+            print(backfill_osm(int(sys.argv[2]) if len(sys.argv) == 3 else 100))
+        elif len(sys.argv) == 2 and sys.argv[1] == "find-duplicates":
+            pairs = find_duplicate_areas()
+            for p in pairs:
+                print(f"{p['distance_m']:>6} m  {p['a_name']} ({p['a_reports']} reports, {p['a']})"
+                      f"  <->  {p['b_name']} ({p['b_reports']} reports, {p['b']})")
+            print(f"{len(pairs)} possible duplicate pair(s). Nothing was merged.")
         else:
             print(__doc__)
     except DBError as exc:

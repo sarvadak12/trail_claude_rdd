@@ -16,12 +16,14 @@ import os
 
 from PIL import Image, ImageOps
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import db
 import deterioration
+import osm_match
 from scoring import assess
 
 UPLOAD_DIR = os.getenv("ROADWATCH_UPLOADS", os.path.join(db.HERE, "uploads"))
@@ -202,7 +204,16 @@ async def reports(request: Request):
         if raw:
             image_path = _store_image(raw, rid)
 
-    rid = db.save_report(data, viewer, image_path, scored)
+    # Road + address are resolved on the server (OSM road-segment match, then address lookup, then the
+    # name the app sent). Done before the database write so slow lookups never hold the database lock.
+    resolved = None
+    lat, lng = db._num(data.get("latitude")), db._num(data.get("longitude"))
+    if db.valid_coords(lat, lng):
+        hints = {k: data[k] for k in ("road", "road_name_source", "locality", "city", "district", "state",
+                                       "postcode", "full_address", "location") if k in data}
+        resolved = await run_in_threadpool(osm_match.resolve_location, lat, lng, hints)
+
+    rid = db.save_report(data, viewer, image_path, scored, resolved)
     return ok(with_urls(request, db.get_report(rid, viewer)), 201)
 
 
@@ -251,13 +262,42 @@ async def detections(request: Request):
 @guarded
 async def areas(request: Request):
     q = request.query_params
-    return ok(db.list_areas(_flag(q.get("with_reports")), int(q.get("limit") or 200)))
+    items = db.list_areas(_flag(q.get("with_reports")), int(q.get("limit") or 200))
+    viewer = current_user(request)
+    if not viewer or viewer.get("role") != "admin":
+        for a in items:
+            a.pop("renamed_by", None)          # internal user id: admins only
+    return ok(items)
+
+
+def require_admin(request: Request) -> dict:
+    """Server-side admin check (hiding a button in React is not security)."""
+    viewer = current_user(request)
+    if not viewer:
+        raise db.DBError("Sign in first.", 401)
+    if viewer.get("role") != "admin":
+        raise db.DBError("Admins only.", 403)
+    return viewer
 
 
 @guarded
 async def area_detail(request: Request):
     aid = request.path_params["area_id"]
+    if request.method == "PATCH":
+        # Admin rename: {"road_name": "..."} (locks the name), optional "city", or {"name_locked": false} to unlock.
+        viewer = require_admin(request)
+        body = await body_json(request)
+        locked = body.get("name_locked")
+        return ok(db.rename_area(aid, viewer, road_name=body.get("road_name"), city=body.get("city"),
+                                 locked=None if locked is None else bool(locked)))
     return ok({**db.get_area(aid), "history": db.area_history(aid)})
+
+
+@guarded
+async def area_rematch(request: Request):
+    """Admin: run the OpenStreetMap road match again for a patch (a locked name is kept)."""
+    viewer = require_admin(request)
+    return ok(await run_in_threadpool(db.rematch_area, request.path_params["area_id"], viewer))
 
 
 # ── misc ───────────────────────────────────────────────────────────────────
@@ -286,7 +326,8 @@ routes = [
     Route("/detections", detections, methods=["GET"]),
     Route("/deterioration", deterioration_view, methods=["GET"]),
     Route("/road-areas", areas, methods=["GET"]),
-    Route("/road-areas/{area_id}", area_detail, methods=["GET"]),
+    Route("/road-areas/{area_id}", area_detail, methods=["GET", "PATCH"]),
+    Route("/road-areas/{area_id}/rematch", area_rematch, methods=["POST"]),
     Route("/notifications", notifications, methods=["GET"]),
     Route("/users", users, methods=["GET"]),
 ]

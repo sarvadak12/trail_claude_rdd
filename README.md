@@ -60,15 +60,18 @@ shown when the segmentation model is at least 50 % confident (`ROADWATCH_SEG_EXT
 
 Inference uses a confidence threshold of **0.25** and an NMS IoU of 0.5. You can change both without editing code (see "Run it" below). For the best threshold, pick the confidence where your training run's `F1_curve.png` peaks.
 
-## Quality score: Road Condition Index (RCI-v2.0)
+## Quality score: Road Condition Index (RCI-v3.0)
 
 Everything lives in [`backend/scoring.py`](backend/scoring.py), which is the only place a score is calculated.
+RCI-v3 is stricter than v2: v2 could give 90/100 to a photo where much of the road was damaged.
 
 **1. Deduct per defect.**
 
 ```
-deduct = 40 × type_weight × size_factor × confidence
+deduct = 40 × type_weight × size_factor × (0.6 + 0.4 × confidence)
 ```
+
+Confidence only softens a deduct a little: a defect that passed the detection threshold is treated as real damage.
 
 | Damage type | Type weight |
 |---|---|
@@ -78,26 +81,30 @@ deduct = 40 × type_weight × size_factor × confidence
 | Longitudinal crack | 0.4 |
 | Other corruption (D44) | 0.3 |
 
-| Size (box area / image area) | Size factor |
+| Size (damage-mask area / image area) | Size factor |
 |---|---|
-| Small (< 2 %) | 0.4 |
-| Medium (2–8 %) | 0.7 |
-| Large (≥ 8 %) | 1.0 |
+| Small (< 0.5 %) | 0.5 |
+| Medium (0.5–2 %) | 0.8 |
+| Large (≥ 2 %) | 1.0 |
 
 The model's class codes (such as `D40_pothole`) are mapped to these names first, by `canonical()`.
 
-**2. Diminishing returns.** Deducts are sorted from largest to smallest and multiplied by 1, 0.7, 0.49 and so on, in the spirit of PCI's corrected deduct value. One large pothole therefore outweighs twenty hairline cracks.
+**2. Diminishing returns.** Deducts are sorted from largest to smallest and multiplied by 1, 0.8, 0.64 and so on, in the spirit of PCI's corrected deduct value.
 
-**3. Score and category.** `score = 100 − total` gives the categories **Good** (≥ 80), **Fair** (60–79), **Poor** (40–59) and **Critical** (< 40).
+**3. Damaged-area deduct (distress density).** The union of all damage masks gives the share of the photo that is damaged. It costs up to 35 more points, all 35 at 20 % or more of the photo.
 
-**Severity** (low / medium / high) is worked out from `type_weight × size_factor`. It does **not** use model confidence, because confidence measures how sure the model is, not how bad the damage is.
+**4. Severity caps.** Any high-severity defect caps the score at 59 (Poor at best); any medium-severity defect caps it at 79 (Fair at best).
+
+**5. Category.** `score = 100 − total` (after the cap) gives **Good** (≥ 80), **Fair** (60–79), **Poor** (40–59) and **Critical** (< 40).
+
+**Severity** (low / medium / high) is worked out from `type_weight × size_factor` (high ≥ 0.6, medium ≥ 0.3). It does **not** use model confidence, because confidence measures how sure the model is, not how bad the damage is.
 
 **Worked examples** (these are also checked in `backend/test_scoring.py`):
 
 | Detections | Calculation | Score |
 |---|---|---|
-| One large pothole, 80 % confidence | 100 − 40×1.0×1.0×0.8 = 100 − 32 | **68.0 (Fair)** |
-| Two such potholes | 100 − (32 + 32×0.7) | **45.6 (Poor)** |
+| One small longitudinal crack (0.3 %), 50 % confidence | 100 − 40×0.4×0.5×0.8 − 35×0.003/0.2 = 100 − 6.4 − 0.5 | **93.1 (Good)** |
+| One large pothole (3 %), 80 % confidence | 100 − 40×1.0×1.0×0.92 − 35×0.03/0.2 = 100 − 36.8 − 5.25 | **57.9 (Poor)** |
 
 ## Geolocation and historical analysis
 
@@ -170,9 +177,9 @@ npm run dev
 {
   "detections": [{ "class_name": "pothole", "confidence": 0.8, "severity": "high",
                    "affected_area_ratio": 0.12, "bbox": [0.5, 0.6, 0.4, 0.3] }],
-  "quality_score": 68.0, "quality_category": "Fair", "quality_color": "#eab308",
-  "scoring_version": "RCI-v2.0",
-  "score_breakdown": { "total_deduct": 32.0, "detections": [ ... ] },
+  "quality_score": 57.9, "quality_category": "Poor", "quality_color": "#f97316",
+  "scoring_version": "RCI-v3.0",
+  "score_breakdown": { "total_deduct": 42.05, "coverage": 0.03, "coverage_deduct": 5.25, "cap": null, "detections": [ ... ] },
   "severity_summary": { "high": 1, "medium": 0, "low": 0 },
   "damage_type_summary": { "pothole": 1 },
   "recommendations": [ "..." ],

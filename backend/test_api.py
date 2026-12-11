@@ -84,7 +84,7 @@ def save_analysis(token, lat, lng, dets, place="MG Road", public=True, rid=None)
 
 
 POTHOLE = {"class_name": "D40_pothole", "confidence": 0.8, "affected_area_ratio": 0.15, "bbox": [0.1, 0.1, 0.4, 0.3]}
-CRACK = {"class_name": "D00_longitudinal_crack", "confidence": 0.6, "affected_area_ratio": 0.01, "bbox": [0.5, 0.5, 0.1, 0.1]}
+CRACK = {"class_name": "D00_longitudinal_crack", "confidence": 0.6, "affected_area_ratio": 0.003, "bbox": [0.5, 0.5, 0.1, 0.1]}
 
 
 @pytest.fixture(scope="module")
@@ -130,7 +130,7 @@ def test_analysis_report_grouping_history_and_trend(tokens):
     s, r2 = save_analysis(admin, 18.520270, 73.856700, [POTHOLE, CRACK])
     assert s == 201
     assert r2["road_area_id"] == area
-    assert r2["quality_category"] in ("Fair", "Poor")
+    assert r2["quality_category"] in ("Poor", "Critical")   # 15 % pothole + crack (RCI-v3 is stricter)
     assert r2["damage_type"] == "pothole"
 
     # 3rd report ~500 m away -> new patch

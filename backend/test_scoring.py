@@ -1,4 +1,4 @@
-"""Unit tests for the RCI-v2 scoring. Run:  cd backend && python -m pytest -q"""
+"""Unit tests for the RCI-v3 scoring. Run:  cd backend && python -m pytest -q"""
 
 from scoring import assess, detection_severity, size_bucket
 
@@ -14,15 +14,15 @@ def test_clean_road_is_100():
 
 
 def test_size_buckets():
-    assert size_bucket(0.01)[0] == "small"
-    assert size_bucket(0.05)[0] == "medium"
-    assert size_bucket(0.30)[0] == "large"
+    assert size_bucket(0.003)[0] == "small"
+    assert size_bucket(0.01)[0] == "medium"
+    assert size_bucket(0.05)[0] == "large"
 
 
 def test_severity_ignores_confidence_and_uses_size():
     assert detection_severity("pothole", 0.20) == "high"
-    assert detection_severity("pothole", 0.01) == "medium"
-    assert detection_severity("longitudinal_crack", 0.01) == "low"
+    assert detection_severity("pothole", 0.003) == "medium"
+    assert detection_severity("longitudinal_crack", 0.003) == "low"
     # same defect, different confidence -> same severity
     a = assess([det("alligator_crack", 0.10, 0.3)])["severities"][0]
     b = assess([det("alligator_crack", 0.10, 0.9)])["severities"][0]
@@ -60,9 +60,24 @@ def test_score_bounds_and_monotonic():
 
 def test_reference_examples():
     # Documented in README so examiners can check the arithmetic by hand.
-    assert assess([det("pothole", 0.15, 0.8)])["quality_score"] == 68.0
-    assert assess([det("pothole", 0.15, 0.8)] * 2)["quality_score"] == 45.6
-    assert assess([det("pothole", 0.15, 0.8)])["quality_category"] == "Fair"
+    # one large pothole (3 % of photo, 80 % sure): 40 x 1.0 x 1.0 x (0.6 + 0.4 x 0.8) = 36.8,
+    # coverage 3 % -> 35 x 0.03 / 0.20 = 5.25  ->  100 - 42.05 = 57.9 (Poor)
+    assert assess([det("pothole", 0.03, 0.8)])["quality_score"] == 57.9
+    assert assess([det("pothole", 0.03, 0.8)])["quality_category"] == "Poor"
+    assert assess([det("longitudinal_crack", 0.003, 0.5)])["quality_category"] == "Good"
+
+
+def test_stricter_rules():
+    # a medium-severity defect can never leave the road "Good"
+    r = assess([det("longitudinal_crack", 0.01, 0.6)])
+    assert r["quality_score"] <= 79 and r["quality_category"] != "Good"
+    # a high-severity defect caps the road at Poor
+    r = assess([det("pothole", 0.01, 0.3)])
+    assert r["quality_score"] <= 59
+    # lots of the photo damaged (union of masks) costs extra points
+    sq = lambda x, y, s: [[x, y], [x + s, y], [x + s, y + s], [x, y + s]]
+    wide = assess([dict(det("other_corruption", 0.004, 0.5), polygon=sq(0.1, 0.1, 0.45))])
+    assert wide["coverage"] > 0.19 and wide["coverage_deduct"] > 30
 
 
 def test_model_class_names_with_codes():
@@ -75,5 +90,5 @@ def test_model_class_names_with_codes():
     assert type_weight("D44_other_corruption") == 0.3
     coded = assess([det("D40_pothole", 0.15, 0.8)])
     plain = assess([det("pothole", 0.15, 0.8)])
-    assert coded["quality_score"] == plain["quality_score"] == 68.0
+    assert coded["quality_score"] == plain["quality_score"]
     assert coded["breakdown"][0]["damage_type"] == "pothole"

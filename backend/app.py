@@ -360,6 +360,10 @@ async def predict(image: UploadFile = File(...)):
         "scoring_version": assessment["scoring_version"],
         "score_breakdown": {
             "total_deduct": assessment["total_deduct"],
+            "coverage":     assessment["coverage"],
+            "coverage_deduct": assessment["coverage_deduct"],
+            "cap":          assessment["cap"],
+            "cap_reason":   assessment["cap_reason"],
             "detections":   assessment["breakdown"],
         },
         "severity_summary": sev_counts,

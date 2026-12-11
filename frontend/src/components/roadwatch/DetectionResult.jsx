@@ -32,6 +32,9 @@ function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiv
   const rows = Array.isArray(breakdown?.detections) ? breakdown.detections : [];
   if (!rows.length) return null;
   const lost = [...rows].sort((x, y) => (y.applied_deduct ?? 0) - (x.applied_deduct ?? 0));
+  const coverageDeduct = Number(breakdown?.coverage_deduct ?? 0);
+  const coverage = Number(breakdown?.coverage ?? 0);
+  const cap = breakdown?.cap ?? null;
   const fmt = (n) => Number(n ?? 0).toFixed(1).replace(/\.0$/, "");
   const pointProps = (r) => ({
     onMouseEnter: onActiveChange ? () => onActiveChange(r.index) : undefined,
@@ -53,6 +56,9 @@ function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiv
             style={{ width: `${r.applied_deduct}%`, background: SEV_COLORS[r.severity] ?? "#94a3b8", opacity: activeIndex == null || activeIndex === r.index ? 1 : 0.35 }}
           />
         ))}
+        {coverageDeduct > 0 && (
+          <span className="h-full border-l border-background" style={{ width: `${coverageDeduct}%`, background: "#7c3aed" }} />
+        )}
       </div>
 
       <ul className="mt-4 divide-y divide-border/50 text-sm">
@@ -72,6 +78,21 @@ function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiv
             <span className="font-semibold tabular-nums">−{fmt(r.applied_deduct)}</span>
           </li>
         ))}
+        {coverageDeduct > 0 && (
+          <li className="flex items-center justify-between gap-4 px-2 py-2">
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: "#7c3aed" }} />
+              <span className="font-medium">Damaged area</span>
+              <span className="truncate text-xs text-muted-foreground">{(coverage * 100).toFixed(1)}% of the photo</span>
+            </span>
+            <span className="font-semibold tabular-nums">−{fmt(coverageDeduct)}</span>
+          </li>
+        )}
+        {cap != null && (
+          <li className="px-2 py-2 text-xs text-muted-foreground">
+            Limited to {fmt(cap)}: {breakdown?.cap_reason ?? "the worst defect limits the category"}.
+          </li>
+        )}
         <li className="flex items-center justify-between px-2 pt-3 font-semibold">
           <span>Road score</span>
           <span className="tabular-nums">{fmt(score)} / 100</span>
@@ -82,8 +103,9 @@ function ScoreBreakdown({ breakdown, score, version, activeIndex = null, onActiv
       <details className="group mt-3">
         <summary className="cursor-pointer select-none px-2 text-xs font-semibold text-primary">Show the formula</summary>
         <p className="mt-2 px-2 text-xs text-muted-foreground">
-          Points lost = 40 × type weight × size factor × confidence. The biggest loss counts fully, the next ×0.7, then ×0.49,
-          so many small cracks never outweigh one big pothole.{version ? ` (${version})` : ""}
+          Points lost per defect = 40 × type weight × size factor × (0.6 + 0.4 × confidence). The biggest loss counts fully,
+          the next ×0.8, then ×0.64, and so on. Damaged area costs up to 35 more points (all of them at 20% of the photo).
+          A high-severity defect caps the score at 59 (Poor), a medium one at 79 (Fair).{version ? ` (${version})` : ""}
         </p>
         <div className="mt-2 overflow-x-auto px-2">
           <table className="w-full text-left text-xs">

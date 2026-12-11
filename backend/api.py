@@ -181,9 +181,14 @@ async def reports(request: Request):
             name = d.get("class_name") or d.get("damage_type") or d.get("type")
             if not name:
                 continue
-            clean.append({"class_name": str(name), "confidence": float(d.get("confidence") or 0),
-                          "affected_area_ratio": float(d.get("affected_area_ratio") or 0),
-                          "bbox": d.get("bbox")})
+            item = {"class_name": str(name), "confidence": float(d.get("confidence") or 0),
+                    "affected_area_ratio": float(d.get("affected_area_ratio") or 0),
+                    "bbox": d.get("bbox")}
+            poly = d.get("polygon")
+            if isinstance(poly, list) and len(poly) >= 3 and all(
+                    isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in poly):
+                item["polygon"] = [[float(x), float(y)] for x, y in poly[:200]]   # for the damaged-area coverage
+            clean.append(item)
         data["detections"] = clean
         # Score is recomputed here from the detections, so it always follows scoring.py.
         scored = assess(clean)

@@ -1,5 +1,16 @@
 """
-RoadWatch Road Condition Index (RCI) — scoring version RCI-v2.0
+RoadWatch Road Condition Index (RCI) — scoring version RCI-v3.0 (stricter than v2)
+
+v3 changes (v2 scored badly damaged roads too high, e.g. 90/100 with half the photo damaged):
+  * size is measured on the damage MASK (not the box), with buckets made for masks:
+    small < 0.5 %, medium < 2 %, large >= 2 % of the photo;
+  * confidence only softens a deduct a little (0.6 + 0.4 x confidence) instead of scaling it
+    to zero - a detection that passed the threshold is real damage;
+  * diminishing returns are gentler (0.8 instead of 0.7), so several defects add up more;
+  * NEW coverage deduct: how much of the photo is damaged in total (union of all masks),
+    up to 35 points when 20 % or more of the photo is damaged (PCI "distress density");
+  * NEW severity caps: any high-severity defect -> at most 59 (Poor); any medium-severity
+    defect -> at most 79 (not Good).
 
 Turns YOLO detections into a 0-100 road condition score, a category and a
 per-detection severity. Kept separate from app.py so it can be unit-tested
@@ -32,7 +43,7 @@ Severity describes how BAD a defect is, so it comes from damage type and size
 
 from __future__ import annotations
 
-SCORING_VERSION = "RCI-v2.0"
+SCORING_VERSION = "RCI-v3.0"
 
 import re
 
@@ -57,15 +68,23 @@ def canonical(class_name: str) -> str:
 def type_weight(class_name: str) -> float:
     return TYPE_WEIGHT.get(canonical(class_name), DEFAULT_TYPE_WEIGHT)
 
-# Size buckets by fraction of the image covered by the bounding box.
+# Size buckets by fraction of the image covered by the damage itself (mask area; box area only
+# when no mask exists).
 SIZE_BUCKETS = [               # (upper bound of area ratio, label, factor)
-    (0.02, "small",  0.4),
-    (0.08, "medium", 0.7),
-    (1.01, "large",  1.0),
+    (0.005, "small",  0.5),
+    (0.02,  "medium", 0.8),
+    (1.01,  "large",  1.0),
 ]
 
 MAX_DEDUCT = 40.0   # deduct of one large, certain pothole
-DECAY = 0.7         # weight of the 2nd, 3rd ... largest deduct: 0.7, 0.49 ...
+DECAY = 0.8         # weight of the 2nd, 3rd ... largest deduct: 0.8, 0.64 ...
+CONF_FLOOR = 0.6    # confidence factor = 0.6 + 0.4 x confidence
+
+COVERAGE_MAX_DEDUCT = 35.0   # extra deduct when a large part of the photo is damaged
+COVERAGE_FULL = 0.20         # ... reached at 20 % of the photo damaged (linear below that)
+
+CAP_HIGH = 59.0     # any high-severity defect: road can be at best Poor
+CAP_MEDIUM = 79.0   # any medium-severity defect: road can be at best Fair
 
 # Category bands (lower bound inclusive).
 CATEGORIES = [
@@ -99,7 +118,22 @@ def detection_deduct(class_name: str, area_ratio: float, confidence: float) -> f
     _, factor = size_bucket(area_ratio)
     weight = type_weight(class_name)
     conf = min(max(float(confidence or 0.0), 0.0), 1.0)
-    return MAX_DEDUCT * weight * factor * conf
+    return MAX_DEDUCT * weight * factor * (CONF_FLOOR + (1 - CONF_FLOOR) * conf)
+
+
+def damaged_coverage(detections: list[dict]) -> float:
+    """Fraction of the photo covered by damage: union of all masks (polygons), so overlapping
+    defects are not counted twice. Falls back to the summed areas when there are no polygons."""
+    polys = [d.get("polygon") for d in detections if d.get("polygon") and len(d.get("polygon")) >= 3]
+    if not polys:
+        return min(1.0, sum(float(d.get("affected_area_ratio") or 0.0) for d in detections))
+    from PIL import Image, ImageDraw
+    n = 400
+    img = Image.new("1", (n, n), 0)
+    draw = ImageDraw.Draw(img)
+    for p in polys:
+        draw.polygon([(float(x) * n, float(y) * n) for x, y in p], fill=1)
+    return sum(img.getdata()) / float(n * n)
 
 
 def score_to_category(score: float) -> tuple[str, str]:
@@ -163,7 +197,7 @@ def assess(detections: list[dict]) -> dict:
             "deduct": detection_deduct(name, area, conf),
         })
 
-    # Diminishing returns: biggest deduct counts fully, then 0.7, 0.49, ...
+    # Diminishing returns: biggest deduct counts fully, then 0.8, 0.64, ...
     ordered = sorted(rows, key=lambda r: r["deduct"], reverse=True)
     total = 0.0
     for rank, r in enumerate(ordered):
@@ -171,7 +205,21 @@ def assess(detections: list[dict]) -> dict:
         r["applied_deduct"] = r["deduct"] * r["rank_weight"]
         total += r["applied_deduct"]
 
-    score = round(min(100.0, max(0.0, 100.0 - total)), 1)
+    # How much of the photo is damaged overall.
+    coverage = damaged_coverage(detections) if rows else 0.0
+    coverage_deduct = COVERAGE_MAX_DEDUCT * min(1.0, coverage / COVERAGE_FULL)
+    total += coverage_deduct
+
+    score = min(100.0, max(0.0, 100.0 - total))
+    # The worst defect limits the best possible category.
+    sevs = {r["severity"] for r in rows}
+    cap, cap_reason = 100.0, None
+    if "high" in sevs:
+        cap, cap_reason = CAP_HIGH, "a high-severity defect limits the road to Poor or worse"
+    elif "medium" in sevs:
+        cap, cap_reason = CAP_MEDIUM, "a medium-severity defect limits the road to Fair or worse"
+    capped = score > cap
+    score = round(min(score, cap), 1)
     category, color = score_to_category(score)
 
     for r in rows:
@@ -184,6 +232,10 @@ def assess(detections: list[dict]) -> dict:
         "quality_category": category,
         "quality_color": color,
         "total_deduct": round(total, 2),
+        "coverage": round(coverage, 4),
+        "coverage_deduct": round(coverage_deduct, 2),
+        "cap": cap if capped else None,
+        "cap_reason": cap_reason if capped else None,
         "breakdown": rows,                       # in original detection order
         "severities": [r["severity"] for r in rows],
         "recommendations": recommendations(category, rows),

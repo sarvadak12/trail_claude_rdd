@@ -123,7 +123,7 @@ async function hashFile(file) {
 }
 
 // Quality score, category and severity are calculated ONLY by the Python backend
-// (backend/scoring.py, RCI-v2). The frontend just displays and stores them, so
+// (backend/scoring.py, RCI-v3). The frontend just displays and stores them, so
 // there is a single source of truth.
 
 // Reports saved before v2 used "Better" for the 50–74 band; show it as "Fair".
@@ -402,6 +402,7 @@ export async function saveAnalysisReport({ reportId, file, analysis, location = 
       confidence: d.confidence ?? 0,
       affected_area_ratio: num(d.raw?.affected_area_ratio) ?? 0,
       bbox: d.box ? [d.box.x, d.box.y, d.box.w, d.box.h] : null,   // normalised top-left x, y, w, h
+      polygon: Array.isArray(d.raw?.polygon) ? d.raw.polygon : undefined, // damaged-area coverage
     })),
   };
   const form = new FormData();

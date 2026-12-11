@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from '@/lib/AuthContext';
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import ScrollToTop from './components/ScrollToTop';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import Home from '@/pages/Home';
 import Upload from '@/pages/Upload';
 import AnalysisResult from "@/pages/AnalysisResult";
@@ -62,6 +63,7 @@ const AuthenticatedApp = () => {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3, ease: "easeOut" }}
     >
+    <ErrorBoundary resetKey={location.key}>
     <Routes location={location}>
       <Route path="/" element={<Home />} />
       <Route path="/upload" element={<Upload key={location.key} />} />
@@ -90,6 +92,7 @@ const AuthenticatedApp = () => {
       </Route>
       <Route path="*" element={<PageNotFound />} />
     </Routes>
+    </ErrorBoundary>
     </motion.div>
   );
 };

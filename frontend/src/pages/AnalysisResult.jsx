@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import PageShell from "@/components/roadwatch/PageShell";
 import AnnotatedImage, { DamageTable } from "@/components/roadwatch/AnnotatedImage";
@@ -24,7 +24,6 @@ export default function AnalysisResult() {
 
 function ResultView({ session }) {
   const { file, result, reportId, analyzedAt, placeName, confirmedLoc } = session;
-  const navigate = useNavigate();
   const { isAuthenticated, isLoadingAuth } = useAuth();
   const { toast } = useToast();
 
@@ -59,7 +58,9 @@ function ResultView({ session }) {
     if (saving) return;
     if (isAuthenticated && !saved && !window.confirm("This report hasn't been saved to Road History yet. Leave anyway?")) return;
     clearAnalysisSession();
-    navigate("/upload");
+    // A full page load gives a clean upload page every time (the photo is not kept anyway),
+    // so no state from this result can leave the next page blank.
+    window.location.assign("/upload");
   };
 
   const lifecycle = {

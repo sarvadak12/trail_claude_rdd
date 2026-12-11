@@ -64,7 +64,7 @@ const AuthenticatedApp = () => {
     >
     <Routes location={location}>
       <Route path="/" element={<Home />} />
-      <Route path="/upload" element={<Upload />} />
+      <Route path="/upload" element={<Upload key={location.key} />} />
       <Route path="/upload/result" element={<AnalysisResult />} />
       <Route path="/map" element={<RoadMap />} />
       <Route path="/public/road-history" element={<SegmentDeterioration label="Road history" />} />

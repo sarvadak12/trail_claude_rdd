@@ -9,7 +9,7 @@ import LocationPanel from "@/components/roadwatch/LocationPanel";
 import { analyzeRoadImage } from "@/services/api";
 import { setAnalysisSession } from "@/lib/analysisSession";
 import { geocodeAddress, lookupArea, readExifGps, requestCurrentPosition, validateCoords } from "@/lib/geo";
-import { readStampedLocation, warmUpStampReader } from "@/lib/ocrLocation";
+import { warmUpStampReader, readStampedLocationWithin } from "@/lib/ocrLocation";
 
 const MAX_BYTES = 12 * 1024 * 1024;
 // The scan stays on screen at least this long, so the inspection is visible even when the model is fast.
@@ -145,7 +145,7 @@ export default function Upload() {
         fillFrom(next, fromExif.lat, fromExif.lng, null, "photo", { area: "", city: "", skipLookup: true });
         setLocScan(false);
         let stamp = null;
-        try { stamp = await readStampedLocation(next); } catch { stamp = null; }
+        try { stamp = await readStampedLocationWithin(next); } catch { stamp = null; }
         if (fileRef.current !== next) return;
         if (stamp?.area || stamp?.city) {
           setArea(stamp.area || ""); setCity(stamp.city || "");
@@ -157,7 +157,7 @@ export default function Upload() {
       setLocStatus("ocr-reading");
       let stamp = null;
       try {
-        stamp = await readStampedLocation(next);
+        stamp = await readStampedLocationWithin(next);
       } catch {
         stamp = null; // OCR unavailable (e.g. offline)
       }

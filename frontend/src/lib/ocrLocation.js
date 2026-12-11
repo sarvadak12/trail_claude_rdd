@@ -350,6 +350,29 @@ function getWorker() {
   return workerPromise;
 }
 
+/** Throw away the OCR engine (e.g. after it got stuck); the next read starts a fresh one. */
+export function resetStampReader() {
+  const old = workerPromise;
+  workerPromise = null;
+  if (old) old.then((w) => w.terminate()).catch(() => {});
+}
+
+/** readStampedLocation with a time limit: a stuck OCR engine must never block the upload page. */
+export async function readStampedLocationWithin(file, ms = 12000) {
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), ms); });
+  try {
+    const result = await Promise.race([readStampedLocation(file), timeout]);
+    if (result === "timeout") {
+      resetStampReader();
+      return null;
+    }
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Start loading the OCR engine in the background (call when the upload page opens). */
 export function warmUpStampReader() {
   if (typeof document !== "undefined") getWorker().catch(() => {});

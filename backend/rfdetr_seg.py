@@ -53,6 +53,11 @@ class RFDETRSegmenter:
     def __init__(self, weights: str):
         import rfdetr  # imported here so the backend still starts without the package
 
+        # Newer rfdetr versions treat a bare file name as a model to download from Roboflow's cache,
+        # so always pass the full path of the local weights file.
+        weights = os.path.abspath(weights)
+        if not os.path.isfile(weights):
+            raise FileNotFoundError(f"RF-DETR weights not found: {weights}")
         # The RoadWatch release models (rfdetr-model-v1 / v2) are RF-DETR Seg Large.
         # Override with ROADWATCH_RFDETR_MODEL=RFDETRSegMedium for an older Medium checkpoint.
         wanted = os.getenv("ROADWATCH_RFDETR_MODEL", "RFDETRSegLarge")

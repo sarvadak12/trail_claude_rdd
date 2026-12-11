@@ -212,9 +212,27 @@ async def predict(image: UploadFile = File(...)):
             })
     if seg_model is not None and not use_seg_only:
         found = len(segments)
-        segments = [s for s in attach(detections, segments) if s["confidence"] >= SEG_EXTRA_CONF]
-        log.info("Segmentation: %d outlines, %d matched a detection",
-                 found, sum(1 for d in detections if d.get("polygon")))
+        extra = attach(detections, segments)
+        matched = sum(1 for d in detections if d.get("polygon"))
+        # Keep box and outline in step: a box with no outline is dropped, and an outline with no
+        # box becomes a defect of its own with the box around its outline.
+        detections = [d for d in detections if d.get("polygon")]
+        for s_ in extra:
+            x1, y1, x2, y2 = box_from_polygon(s_["polygon"])
+            w, h = x2 - x1, y2 - y1
+            detections.append({
+                "bbox_area_ratio":     round(w * h, 4),
+                "class_id":            CLASS_IDS.get(s_["class_name"], 0),
+                "class_name":          s_["class_name"],
+                "confidence":          s_["confidence"],
+                "affected_area_ratio": round(w * h, 4),
+                "bbox":                [round(v, 4) for v in ((x1 + x2) / 2, (y1 + y2) / 2, w, h)],
+                "bbox_pixel":          [round(v, 1) for v in (x1 * orig_w, y1 * orig_h, x2 * orig_w, y2 * orig_h)],
+                "polygon":             s_["polygon"],
+            })
+        segments = []
+        log.info("Segmentation: %d outlines, %d matched a box, %d defects with box + outline",
+                 found, matched, len(detections))
 
     # With an outline, the damaged area is the outline's area, not the (larger) box area.
     for d in detections:

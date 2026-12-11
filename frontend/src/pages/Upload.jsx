@@ -15,6 +15,41 @@ const MAX_BYTES = 12 * 1024 * 1024;
 // The scan stays on screen at least this long, so the inspection is visible even when the model is fast.
 const MIN_SCAN_MS = 3000;
 
+// Address parts sent with the report besides "Area, City". The server makes the final road choice
+// (OpenStreetMap road match first) and records where the name came from; these are only hints.
+const EMPTY_DETAILS = { road: "", locality: "", district: "", state: "", postcode: "", fullAddress: "", roadSource: "" };
+const ROAD_WORD = /\b(rd|road|marg|path|street|st|lane|ln|highway|hwy|nh|sh|bypass|expressway|chowk|flyover|bridge|avenue)\b/i;
+
+/**
+ * "6, Sinhgad Rd, Nanded Fata" -> "Sinhgad Rd": the part that names the road.
+ * With strict = false (text the user typed) the first real part is used when no part looks like a road;
+ * with strict = true a locality such as "Moshi" is never passed off as a road name.
+ */
+function roadFromArea(text, strict = false) {
+  const parts = String(text || "").split(",").map((p) => p.trim()).filter((p) => p && !/^[\d/-]+[a-z]?$/i.test(p));
+  return parts.find((p) => ROAD_WORD.test(p)) || (strict ? "" : parts[0] || "");
+}
+
+function stampDetails(stamp) {
+  return {
+    road: stamp?.road || "",
+    locality: stamp?.locality || "",
+    district: "",
+    state: stamp?.state || "",
+    postcode: stamp?.pincode || "",
+    fullAddress: stamp?.address || "",
+    roadSource: stamp?.road ? "photo_stamp" : "",
+  };
+}
+
+/** Fill only the empty parts of `current` from `extra` (the photo's stamp wins over a map lookup). */
+function mergeDetails(current, extra) {
+  const out = { ...current };
+  for (const key of Object.keys(EMPTY_DETAILS)) if (!out[key] && extra?.[key]) out[key] = extra[key];
+  if (!current.road && extra?.road) out.roadSource = extra.roadSource;
+  return out;
+}
+
 
 /** crypto.randomUUID() only exists on secure origins; fall back so plain-http dev still works. */
 function newReportId() {
@@ -67,6 +102,8 @@ export default function Upload() {
   const [area, setArea] = useState("");
   const [city, setCity] = useState("");
   const [lookingUp, setLookingUp] = useState(false);
+  const [details, setDetails] = useState(EMPTY_DETAILS);
+  const [areaEdited, setAreaEdited] = useState(false); // the user typed the Area box themselves
 
   const abortRef = useRef(null);
   const analyzingRef = useRef(false);
@@ -103,6 +140,8 @@ export default function Upload() {
     setLookingUp(false);
     setAddress("");
     setAddressSearch("idle");
+    setDetails(EMPTY_DETAILS);
+    setAreaEdited(false);
   };
 
   // `printed` = area/city read from the photo's stamp; it wins over the map lookup when present.
@@ -112,6 +151,7 @@ export default function Upload() {
     setLocStatus(kind);
     setArea(printed?.area || "");
     setCity(printed?.city || "");
+    setDetails(printed?.area || printed?.city ? stampDetails(printed) : EMPTY_DETAILS);
     if ((printed?.area && printed?.city) || printed?.skipLookup) return;
     setLookingUp(true);
     try {
@@ -119,6 +159,7 @@ export default function Upload() {
       if (fileRef.current !== next || !found) return;
       setArea((current) => current || found.area || "");
       setCity((current) => current || found.city || "");
+      setDetails((current) => mergeDetails(current, { ...found, roadSource: found.road ? "address_lookup" : "" }));
     } catch {
       /* lookup unavailable: the boxes stay editable */
     } finally {
@@ -149,6 +190,7 @@ export default function Upload() {
         if (fileRef.current !== next) return;
         if (stamp?.area || stamp?.city) {
           setArea(stamp.area || ""); setCity(stamp.city || "");
+          setDetails(stampDetails(stamp));
         } else {
           fillFrom(next, fromExif.lat, fromExif.lng, null, "photo");   // map lookup for area/city
         }
@@ -170,6 +212,7 @@ export default function Upload() {
       if (stamp) {
         setArea(stamp.area || "");
         setCity(stamp.city || "");
+        setDetails(stampDetails(stamp));
         if (stamp.address) setAddress(stamp.address);   // "Find coordinates" can work from the printed address
       }
     } finally {
@@ -203,6 +246,10 @@ export default function Upload() {
       setCoords({ lat: found.lat.toFixed(6), lng: found.lng.toFixed(6), accuracy: null });
       setArea((current) => current || found.area || "");
       setCity((current) => current || found.city || "");
+      setDetails((current) => mergeDetails(current, {
+        road: roadFromArea(found.area, true), roadSource: roadFromArea(found.area, true) ? "address_lookup" : "",
+        fullAddress: address.trim(),
+      }));
       setAddressSearch("found");
     } catch {
       setAddressSearch("failed");
@@ -250,6 +297,16 @@ export default function Upload() {
       await settle();
       if (controller.signal.aborted) return;
       // Open the result page; the location is fixed from here on.
+      // Road hint: what the user typed wins over what was read or looked up (recorded as user_entered).
+      const typedRoad = areaEdited ? roadFromArea(area) : "";
+      const locationDetails = {
+        ...details,
+        road: typedRoad || details.road,
+        roadSource: typedRoad ? "user_entered" : details.road ? details.roadSource : "",
+        locality: details.locality,
+        city: city.trim(),
+        fullAddress: details.fullAddress || (locStatus === "manual" ? address.trim() : ""),
+      };
       setAnalysisSession({
         file,
         result: analysis,
@@ -262,6 +319,7 @@ export default function Upload() {
         address,
         placeName,
         confirmedLoc,
+        locationDetails,
       });
       navigate("/upload/result");
     } catch (analysisError) {
@@ -273,7 +331,7 @@ export default function Upload() {
       abortRef.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, placeName, locScan, coords, locStatus, area, city, address, navigate]);
+  }, [file, placeName, locScan, coords, locStatus, area, city, address, details, areaEdited, navigate]);
 
   const reset = () => {
     if (busy) return;
@@ -375,7 +433,10 @@ export default function Upload() {
               onFindAddress={findAddress}
               onUseDeviceLocation={useDeviceLocation}
               addressSearch={addressSearch}
-              onArea={setArea}
+              onArea={(value) => {
+                setArea(value);
+                setAreaEdited(true);
+              }}
               onCity={setCity}
               disabled={busy}
             />

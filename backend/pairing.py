@@ -9,7 +9,7 @@ Rules
        a. the RF-DETR masks that overlap the box, cut to the box;
        b. if none: RF-DETR is run again on a crop around the box with a low threshold;
        c. if still none: a simple image-processing outline of the dark damage pixels in the box,
-          on a copy of the photo with shadows removed first (shadow.py, geodesic shadow removal).
+          on a copy of the photo cleaned by Geodesic Shadow Removal (GSR) first (shadow.py).
   2. Every confident RF-DETR mask that no YOLO box covers gets a box AROUND it:
        a. YOLO is run again on a crop around the mask with a low threshold and its best-matching
           box is used;
@@ -143,8 +143,8 @@ def pair(rgb, boxes, masks, seg_on_crop=None, det_on_crop=None, extra_conf=0.4, 
                     source = "rfdetr_crop"
         if source is None:
             if clean is None:                   # shadows removed once per photo, only if needed
-                from shadow import remove_shadows
-                clean = remove_shadows(rgb)[0]
+                from shadow import geodesic_shadow_removal
+                clean = geodesic_shadow_removal(rgb)[0]
             union = classic_mask(clean, box)
             source = "image_outline"
         if union.sum() < 3:                     # degenerate: the box itself is the outline

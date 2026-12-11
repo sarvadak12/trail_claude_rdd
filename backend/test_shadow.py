@@ -1,4 +1,4 @@
-"""Geodesic shadow removal: the shadow goes, the crack stays (shadow.py)."""
+"""Geodesic Shadow Removal (GSR): the shadow goes, the crack stays (shadow.py)."""
 import numpy as np
 import cv2
 from shadow import remove_shadows
@@ -36,5 +36,5 @@ def test_outline_follows_crack_not_shadow_edge():
 
 def test_no_shadow_no_change():
     img = np.full((200, 200, 3), 140, np.uint8)
-    out, mask = remove_shadows(img)
+    out, mask = remove_shadows(img, denoise=False)
     assert not mask.any() and np.array_equal(out, img)

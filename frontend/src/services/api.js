@@ -378,13 +378,14 @@ async function prepareImageForStorage(file) {
  *
  * Only real values are written. No location means NULL coordinates (never 0,0).
  */
-export async function saveAnalysisReport({ reportId, file, analysis, location = null, placeName = "", isPublic = false }) {
+export async function saveAnalysisReport({ reportId, file, analysis, location = null, placeName = "", details = null, isPublic = false }) {
   if (!reportId) throw new ApiError("Missing report id.", { kind: "input" });
   if (!(file instanceof Blob)) throw new ApiError("The analysed image is no longer available. Analyze it again to save.", { kind: "input" });
   if (!analysis) throw new ApiError("There is no analysis result to save.", { kind: "input" });
   if (!getToken()) throw new ApiError("Sign in to save this report to Road History.", { kind: "auth" });
 
   const hasCoords = Boolean(location) && num(location.lat) !== null && num(location.lng) !== null;
+  const clean = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const data = {
     kind: "analysis",
     id: reportId,
@@ -393,6 +394,16 @@ export async function saveAnalysisReport({ reportId, file, analysis, location = 
     location_source: hasCoords ? location.source || "manual_location" : "location_unavailable",
     location_accuracy_meters: hasCoords ? num(location.accuracy) : null,
     location: placeName?.trim() || null,
+    // Address parts read on this device (photo stamp / address lookup / typed). Hints only: the server
+    // runs the OpenStreetMap road match and records the source of the final road name.
+    road: hasCoords ? clean(details?.road) : null,
+    road_name_source: hasCoords && details?.road ? details.roadSource || "user_entered" : null,
+    locality: clean(details?.locality),
+    city: clean(details?.city),
+    district: clean(details?.district),
+    state: clean(details?.state),
+    postcode: clean(details?.postcode),
+    full_address: clean(details?.fullAddress),
     is_public: Boolean(isPublic),
     description: analysis.summary ?? null,
     image_hash: await hashFile(file),
@@ -768,6 +779,67 @@ export async function getRoadAreas() {
   return (await apiGet("/road-areas", { limit: 100 })) ?? [];
 }
 
+const num0 = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/** Road patch as shown in Admin -> Locations (name source, OSM status, address, rename lock). */
+export function normalizeRoadArea(r) {
+  return {
+    id: String(r.id),
+    roadName: r.road_name ?? "Unknown Road",
+    city: r.city && r.city !== "Unknown City" ? r.city : null,
+    locality: r.locality ?? null,
+    district: r.district ?? null,
+    state: r.state ?? null,
+    postcode: r.postcode ?? null,
+    fullAddress: r.full_address ?? null,
+    nameSource: r.name_source ?? null,          // null = recorded before source tracking existed
+    nameReason: r.name_reason ?? null,
+    nameLocked: Boolean(r.name_locked),
+    renamedAt: r.renamed_at ?? null,
+    osmStatus: r.osm_status ?? null,
+    osmReason: r.osm_reason ?? null,
+    osmWayId: r.osm_way_id ?? null,
+    osmHighway: r.osm_highway ?? null,
+    osmDistance: num0(r.osm_distance_m),
+    lat: num0(r.centre_lat),
+    lng: num0(r.centre_lng),
+    radius: num0(r.grouping_radius_meters),
+    reports: Number(r.report_count) || 0,
+    condition: r.condition_label ?? null,
+    score: num0(r.current_quality_score),
+    lastReportedAt: r.latest_observed_date ?? null,
+    raw: r,
+  };
+}
+
+/** Admin -> Locations: every road patch with at least one report. */
+export async function getAdminRoadAreas() {
+  const data = await apiGet("/road-areas", { with_reports: true, limit: 2000 });
+  return (data ?? []).map(normalizeRoadArea);
+}
+
+/** Admin only (checked by the server): rename a road patch and lock the name against automatic matching. */
+export async function renameRoadArea(id, roadName) {
+  const row = await backendRequest(`/api/road-areas/${encodeURIComponent(id)}`, {
+    method: "PATCH", json: { road_name: roadName },
+  });
+  return normalizeRoadArea(row);
+}
+
+/** Admin only: hand a renamed patch back to automatic matching (the current name is kept until a better one comes). */
+export async function unlockRoadAreaName(id) {
+  const row = await backendRequest(`/api/road-areas/${encodeURIComponent(id)}`, {
+    method: "PATCH", json: { name_locked: false },
+  });
+  return normalizeRoadArea(row);
+}
+
+/** Admin only: run the OpenStreetMap road match again for a patch. A locked name is kept. */
+export async function rematchRoadArea(id) {
+  const row = await backendRequest(`/api/road-areas/${encodeURIComponent(id)}/rematch`, { method: "POST" });
+  return normalizeRoadArea(row);
+}
+
 /* ──────────────────── Per-road tracking helpers ────────────────────────── */
 
 /**
@@ -898,6 +970,10 @@ export const api = {
   updateUserProfile,
   getUsers,
   getRoadAreas,
+  getAdminRoadAreas,
+  renameRoadArea,
+  unlockRoadAreaName,
+  rematchRoadArea,
   resolveRoadArea,
   getRoadsWithReports,
   getPerRoadHistory,

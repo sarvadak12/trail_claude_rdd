@@ -79,7 +79,8 @@ class RFDETRSegmenter:
         self.shift = int(os.getenv("ROADWATCH_RFDETR_CLASS_SHIFT", "0"))
         self.names = {i: n for i, n in enumerate(CLASS_NAMES)}
 
-    def predict(self, pil_image, threshold: float):
+    def predict(self, pil_image, threshold: float, return_masks: bool = False):
+        """Outlines (and, with return_masks, the full-size boolean masks) of every defect."""
         det = self.model.predict(pil_image, threshold=threshold)
         masks = getattr(det, "mask", None)
         if masks is None:
@@ -93,7 +94,14 @@ class RFDETRSegmenter:
             name = self.names.get(raw - self.shift)
             if name is None:
                 continue
-            poly = mask_to_polygon(masks[i])
+            m = np.asarray(masks[i]).astype(bool)
+            if return_masks:
+                if not m.any():
+                    continue
+                item = {"class_name": name, "confidence": round(float(det.confidence[i]), 4), "mask": m}
+                out.append(item)
+                continue
+            poly = mask_to_polygon(m)
             if len(poly) < 3:
                 continue
             item = {"class_name": name, "confidence": round(float(det.confidence[i]), 4), "polygon": poly}

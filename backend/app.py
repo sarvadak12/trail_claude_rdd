@@ -28,7 +28,9 @@ from PIL import Image, ImageOps
 import io, logging, os
 
 from scoring import assess, detection_severity, SCORING_VERSION
-from segmentation import attach, polygon_area, simplify
+from segmentation import attach, box_from_polygon, polygon_area, simplify
+from rfdetr_seg import CLASS_NAMES as RFDETR_CLASSES
+CLASS_IDS = {n: i for i, n in enumerate(RFDETR_CLASSES)}
 from api import api_app, UPLOAD_DIR   # accounts, reports, road history (SQLite)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
@@ -53,7 +55,12 @@ IOU_THRESHOLD = float(os.getenv("ROADWATCH_IOU", "0.5"))
 # only attach to detections that overlap them, so this lets more real outlines through safely.
 # RF-DETR (mask mAP50 0.475) is stronger and its scores run lower than YOLO's, so it gets its own default.
 _SEG_IS_RFDETR = bool(SEG_MODEL_PATH and SEG_MODEL_PATH.endswith(".pth"))
-SEG_CONF = float(os.getenv("ROADWATCH_SEG_CONF", "0.3" if _SEG_IS_RFDETR else "0.15"))
+# 0.4 = best-F1 confidence for rfdetr-model-v2 on the validation split.
+SEG_CONF = float(os.getenv("ROADWATCH_SEG_CONF", "0.4" if _SEG_IS_RFDETR else "0.15"))
+# With RF-DETR Seg loaded, it alone gives each defect its box AND its mask, so every box has
+# exactly its own outline (no mixing of two models). Set ROADWATCH_SEG_ONLY=0 for the old
+# YOLO-boxes + RF-DETR-outlines behaviour.
+SEG_ONLY = os.getenv("ROADWATCH_SEG_ONLY", "1").strip().lower() not in {"0", "false", "no"}
 IMGSZ = int(os.getenv("ROADWATCH_IMGSZ", "640"))
 AUGMENT = os.getenv("ROADWATCH_AUGMENT", "0").strip().lower() in {"1", "true", "yes"}
 
@@ -121,6 +128,7 @@ def health():
         "augment": AUGMENT,
         "scoring_version": SCORING_VERSION,
         "segmentation_model": SEG_MODEL_PATH if seg_model is not None else None,
+        "seg_only": bool(SEG_ONLY and seg_model is not None and _SEG_IS_RFDETR),
     }
 
 @app.post("/predict")
@@ -137,13 +145,35 @@ async def predict(image: UploadFile = File(...)):
     orig_w, orig_h = pil.size
     log.info("Running inference (conf=%.2f, imgsz=%d, augment=%s) …", CONF_THRESHOLD, IMGSZ, AUGMENT)
     # YOLO letterboxes to imgsz itself; passing the full image keeps thin cracks sharp.
-    results = model.predict(source=pil, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD,
-                            imgsz=IMGSZ, augment=AUGMENT, verbose=False)
-    r = results[0]
-    own_polygons = _polygons(r)   # set when the detection model is itself a segmentation model
-
     detections = []
-    for box in r.boxes:
+    use_seg_only = SEG_ONLY and seg_model is not None and _SEG_IS_RFDETR
+    if use_seg_only:
+        # One model, one source of truth: each RF-DETR prediction is a defect with its box and mask.
+        for s_ in seg_model.predict(pil, threshold=SEG_CONF):
+            x1, y1, x2, y2 = s_.get("xyxy") or [
+                v * (orig_w if k % 2 == 0 else orig_h) for k, v in enumerate(box_from_polygon(s_["polygon"]))]
+            x1, x2 = max(0.0, x1), min(float(orig_w), x2)
+            y1, y2 = max(0.0, y1), min(float(orig_h), y2)
+            w, h = (x2 - x1) / orig_w, (y2 - y1) / orig_h
+            xywhn = [(x1 + x2) / 2 / orig_w, (y1 + y2) / 2 / orig_h, w, h]
+            name = s_["class_name"]
+            detections.append({
+                "bbox_area_ratio":     round(w * h, 4),
+                "class_id":            CLASS_IDS.get(name, 0),
+                "class_name":          name,
+                "confidence":          s_["confidence"],
+                "affected_area_ratio": round(w * h, 4),
+                "bbox":                [round(v, 4) for v in xywhn],
+                "bbox_pixel":          [round(v, 1) for v in (x1, y1, x2, y2)],
+                "polygon":             s_["polygon"],
+            })
+        log.info("RF-DETR Seg: %d defects (box + mask from the same prediction)", len(detections))
+    results = [] if use_seg_only else model.predict(source=pil, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD,
+                                                    imgsz=IMGSZ, augment=AUGMENT, verbose=False)
+    r = results[0] if results else None
+    own_polygons = _polygons(r) if r is not None else []   # set when the detection model is itself a segmentation model
+
+    for box in (r.boxes if r is not None else []):
         cls_id  = int(box.cls[0])
         name    = model.names[cls_id]
         conf    = float(box.conf[0])
@@ -165,7 +195,9 @@ async def predict(image: UploadFile = File(...)):
 
     # Separate segmentation model: run it and give each detection the outline that overlaps it.
     segments = []
-    if seg_model is not None and _SEG_IS_RFDETR:
+    if use_seg_only:
+        pass
+    elif seg_model is not None and _SEG_IS_RFDETR:
         segments = seg_model.predict(pil, threshold=SEG_CONF)
     elif seg_model is not None:
         rs = seg_model.predict(source=pil, conf=SEG_CONF, iou=IOU_THRESHOLD, imgsz=IMGSZ, verbose=False)[0]
@@ -178,7 +210,7 @@ async def predict(image: UploadFile = File(...)):
                 "confidence": round(float(box.conf[0]), 4),
                 "polygon": polys[k],
             })
-    if seg_model is not None:
+    if seg_model is not None and not use_seg_only:
         found = len(segments)
         segments = [s for s in attach(detections, segments) if s["confidence"] >= SEG_EXTRA_CONF]
         log.info("Segmentation: %d outlines, %d matched a detection",

@@ -53,8 +53,23 @@ class RFDETRSegmenter:
     def __init__(self, weights: str):
         import rfdetr  # imported here so the backend still starts without the package
 
-        cls = getattr(rfdetr, "RFDETRSegMedium", None) or getattr(rfdetr, "RFDETRSegPreview")
-        self.model = cls(pretrain_weights=weights)
+        # The RoadWatch release models (rfdetr-model-v1 / v2) are RF-DETR Seg Large.
+        # Override with ROADWATCH_RFDETR_MODEL=RFDETRSegMedium for an older Medium checkpoint.
+        wanted = os.getenv("ROADWATCH_RFDETR_MODEL", "RFDETRSegLarge")
+        last = None
+        for name in dict.fromkeys([wanted, "RFDETRSegLarge", "RFDETRSegMedium", "RFDETRSegPreview"]):
+            cls = getattr(rfdetr, name, None)
+            if cls is None:
+                continue
+            try:
+                self.model = cls(pretrain_weights=weights)
+                self.model_name = name
+                break
+            except Exception as exc:   # wrong size for these weights: try the next one
+                last = exc
+                log.info("RF-DETR %s could not load %s (%s)", name, weights, exc)
+        else:
+            raise RuntimeError(f"no RF-DETR Seg model could load {weights}: {last}")
         try:
             self.model.optimize_for_inference()
         except Exception:  # optional speed-up; not available in every version
@@ -81,5 +96,9 @@ class RFDETRSegmenter:
             poly = mask_to_polygon(masks[i])
             if len(poly) < 3:
                 continue
-            out.append({"class_name": name, "confidence": round(float(det.confidence[i]), 4), "polygon": poly})
+            item = {"class_name": name, "confidence": round(float(det.confidence[i]), 4), "polygon": poly}
+            xyxy = getattr(det, "xyxy", None)
+            if xyxy is not None:
+                item["xyxy"] = [float(v) for v in xyxy[i]]   # pixel box from the same prediction
+            out.append(item)
         return out

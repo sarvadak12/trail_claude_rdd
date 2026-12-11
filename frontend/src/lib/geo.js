@@ -138,7 +138,15 @@ function readRationalTriplet(view, offset, little) {
   for (let index = 0; index < 3; index += 1) {
     const numerator = view.getUint32(offset + index * 8, little);
     const denominator = view.getUint32(offset + index * 8 + 4, little);
-    if (!denominator) return null;
+    // Some phones write unused minutes/seconds as 0/0. That is zero, not "no GPS".
+    // Degrees must be real, and a non-zero numerator over 0 is genuinely broken.
+    if (!denominator) {
+      if (index > 0 && numerator === 0) {
+        parts.push(0);
+        continue;
+      }
+      return null;
+    }
     parts.push(numerator / denominator);
   }
   return parts;
@@ -259,7 +267,8 @@ export async function suggestPlaceName(lat, lng, signal) {
 }
 
 /**
- * Area and city for a pair of coordinates, e.g. { area: "FC Road, Shivajinagar", city: "Pune" }.
+ * Area and city for a pair of coordinates, e.g. { area: "FC Road, Shivajinagar", city: "Pune" },
+ * plus the separate address parts (road, locality, district, state, postcode, fullAddress).
  * Sends only the coordinates to OpenStreetMap Nominatim. Returns null when nothing is found.
  */
 export async function lookupArea(lat, lng, signal) {
@@ -271,10 +280,23 @@ export async function lookupArea(lat, lng, signal) {
   const json = await response.json();
   if (!json || json.error) return null;
   const a = json.address || {};
-  const area = [...new Set([a.road || a.pedestrian || a.highway, a.neighbourhood || a.suburb || a.quarter || a.village].filter(Boolean))].join(", ");
+  const road = a.road || a.pedestrian || a.highway || "";
+  const locality = a.neighbourhood || a.suburb || a.quarter || a.city_district || a.village || "";
+  const area = [...new Set([road, locality].filter(Boolean))].join(", ");
   const city = a.city || a.town || a.municipality || a.county || a.state_district || a.state || "";
   if (!area && !city) return null;
-  return { area, city };
+  // `road` here is an address-lookup result, not an OpenStreetMap road-segment match:
+  // the server does the segment match and records which one the final name came from.
+  return {
+    area,
+    city,
+    road,
+    locality,
+    district: a.state_district || a.county || "",
+    state: a.state || "",
+    postcode: a.postcode || "",
+    fullAddress: typeof json.display_name === "string" ? json.display_name : "",
+  };
 }
 
 /**

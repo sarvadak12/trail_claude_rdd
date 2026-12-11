@@ -23,7 +23,12 @@ export default function AnalysisResult() {
 }
 
 function ResultView({ session }) {
+<<<<<<< HEAD
   const { file, result, reportId, analyzedAt, placeName, confirmedLoc } = session;
+=======
+  const { file, result, reportId, analyzedAt, placeName, confirmedLoc, locationDetails } = session;
+  const navigate = useNavigate();
+>>>>>>> 27de7ce (Update analysis result with road location details)
   const { isAuthenticated, isLoadingAuth } = useAuth();
   const { toast } = useToast();
 
@@ -44,7 +49,9 @@ function ResultView({ session }) {
     savingRef.current = true;
     setSave({ status: "saving", error: null, report: null });
     try {
-      const { report } = await saveAnalysisReport({ reportId, file, analysis: result, location: confirmedLoc, placeName, isPublic });
+      const { report } = await saveAnalysisReport({
+        reportId, file, analysis: result, location: confirmedLoc, placeName, details: locationDetails, isPublic,
+      });
       setSave({ status: "saved", error: null, report });
       toast({ title: "Report saved", description: `${shortReportId(reportId)} is now in Road History.` });
     } catch (saveError) {
@@ -52,7 +59,7 @@ function ResultView({ session }) {
     } finally {
       savingRef.current = false;
     }
-  }, [saved, reportId, file, result, confirmedLoc, placeName, isPublic, toast]);
+  }, [saved, reportId, file, result, confirmedLoc, placeName, locationDetails, isPublic, toast]);
 
   const analyzeAnother = () => {
     if (saving) return;

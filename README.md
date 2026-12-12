@@ -21,7 +21,9 @@ React (Vite) frontend  ──────────────▶  FastAPI ba
                                                    │
                                                    ▼
                                      SQLite database  backend/roadwatch.db  (db.py)
-                                          ├─ users              email + hashed password, role
+                                          ├─ users              email + hashed password, role, email_verified
+                                          ├─ auth_codes         hashed one-time codes (email verification, sign-in)
+                                          ├─ auth_sessions      server-side sessions (logout really ends them)
                                           ├─ road_areas         one row per ~75 m road patch
                                           ├─ road_reports       one row per analysed photo (lat/lng, image URL)
                                           ├─ damage_detections  one row per detected defect
@@ -124,19 +126,53 @@ than 5 points either way counts as **Improving** or **Deteriorating**; otherwise
 The backend re-scores every saved analysis from its detections, so saved scores always follow
 `scoring.py`, even if a client sends something else.
 
-## Accounts
+## Accounts, email verification and sign-in codes
 
-Email + password. Passwords are stored as salted PBKDF2-SHA256 hashes; signing in returns a signed
-token that the frontend sends with each request. **The first account registered becomes admin.**
-Other tools (run inside `backend/`):
+- **Register** (full name, email, password) → the account is stored **unverified** and RoadWatch emails a
+  6-digit code plus a one-click link (valid 15 minutes, single use). An unverified account cannot sign in.
+- **Sign in** = email + password **and** a 6-digit code emailed every time (valid 5 minutes, single use,
+  5 wrong attempts then the code is locked, "Resend code" after 45 s, a new code cancels the old one, at most
+  10 code emails per account per hour). The session token is created only after the code is verified.
+- Sessions are stored on the server: **Log out** ends the session, changing the password ends the other
+  sessions, and sessions expire after `ROADWATCH_SESSION_HOURS` (default one week).
+- Passwords: salted PBKDF2-SHA256; new passwords need 8+ characters with a letter and a number. Codes are
+  stored only as keyed hashes and never appear in API responses, the browser's storage or the logs.
+- Accounts created before this version start unverified; their first sign-in sends them a verification code
+  (their password, reports and id are unchanged). Tokens issued before this version stop working once.
+
+**The first account registered becomes admin.** Other tools (run inside `backend/`):
 
 ```bash
 python db.py make-admin someone@example.com
 python db.py reset-password someone@example.com NewPassword123
+python db.py verify-email someone@example.com     # mark an address verified (e.g. before email is set up)
+python db.py migrate                              # create missing tables/columns/indexes (safe to repeat)
 ```
 
+### Email setup
+
+Copy `backend/.env.example` to `backend/.env` and fill in the SMTP settings (Gmail with an App Password,
+SendGrid, Amazon SES, …). `python app.py` reads that file; real environment variables take precedence.
+For local development without an email account, set `ROADWATCH_EMAIL_BACKEND=file`: every email is saved
+as an `.eml` file in `backend/dev_outbox/` (open it in any mail app) instead of being sent.
+
+### Troubleshooting sign-in codes
+
+- `python app.py` prints where emails go when it starts (SMTP host/port/security, sender, whether a password is
+  set; never the password) and a warning for anything missing. Every email it sends or fails to send is logged
+  with the reason (for example "SMTP login rejected … 535"); codes are never logged.
+- `python mailer.py check` shows the settings; `python mailer.py test you@example.com` sends a real test email and
+  says exactly what failed.
+- `http://localhost:8000/` must show `"auth_flow": "email-otp-v1"`. If it does not, an older backend is still
+  running (often a second copy holding port 8000): stop every backend and start `python app.py` again. The app
+  now says so instead of showing an empty code screen and "Backend error (404)" on "Resend code".
+
 Reports saved by signed-in users are private unless "Share publicly" is ticked; anonymous reports
-from the public report form are always public and unrated (no model run).
+from the public report form are always public and unrated (no model run). Each user's own reports are
+listed under **Profile → My reports** (read from the database by the session's user id). Saving the same
+photo twice is refused with a link to the existing report. Photos are served only through signed links that
+expire after 6–12 hours, and the API hands those links out only for reports the viewer may see. A report's
+email address is shown only to its owner and admins.
 
 ## Run it
 
@@ -158,7 +194,16 @@ Optional environment variables:
 | `ROADWATCH_MODEL` | `best.pt` | Model weights file |
 | `ROADWATCH_DB` | `backend/roadwatch.db` | Database file |
 | `ROADWATCH_UPLOADS` | `backend/uploads` | Photo folder |
-| `ROADWATCH_SECRET` | auto-generated | Key used to sign login tokens |
+| `ROADWATCH_SECRET` | auto-generated | Key used to sign session tokens and photo links and to hash codes |
+| `ROADWATCH_SESSION_HOURS` | 168 | Session length after a successful sign-in code |
+| `ROADWATCH_EMAIL_BACKEND` | `smtp` | `smtp`, or `file` (development outbox) |
+| `ROADWATCH_SMTP_HOST` / `_PORT` / `_SECURITY` / `_USER` / `_PASSWORD` | — / 587 / starttls | SMTP server |
+| `ROADWATCH_EMAIL_FROM` | SMTP user | Sender address |
+| `ROADWATCH_APP_URL` | `http://localhost:5173` | Frontend address used in the verification link |
+| `ROADWATCH_OTP_TTL_SECONDS` | 300 | Sign-in code lifetime |
+| `ROADWATCH_VERIFY_TTL_SECONDS` | 900 | Verification code/link lifetime |
+| `ROADWATCH_OTP_RESEND_SECONDS` | 45 | Resend cooldown (30–60) |
+| `ROADWATCH_OTP_MAX_ATTEMPTS` | 5 | Wrong codes before a code is locked |
 
 ### 2. Frontend
 The frontend talks to `http://localhost:8000` by default. To use another address, create
@@ -193,7 +238,11 @@ Database endpoints (all JSON; send `Authorization: Bearer <token>` when signed i
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/auth/register`, `/api/auth/login` | Create account / sign in → `{token, user}` |
+| POST | `/api/auth/register` | Create an unverified account and email a verification code + link |
+| POST | `/api/auth/verify-email`, `/api/auth/verify-email/resend` | `{email, code}` or `{token}` / new code |
+| POST | `/api/auth/login` | Email + password → emails a sign-in code, returns `{challenge_id}` (no token) |
+| POST | `/api/auth/login/verify`, `/api/auth/login/resend` | `{challenge_id, code}` → `{token, user}` / new code |
+| POST | `/api/auth/logout` | End the current session |
 | GET, PATCH | `/api/auth/me` | Current user (+ report counts) / change name |
 | POST | `/api/auth/password` | Change password |
 | GET | `/api/reports` | List reports. Filters: `quality_category`, `damage_type`, `road_area_id`, `search`, `mine`, `has_location`, `sort`, `order`, `page`, `limit` |
@@ -217,6 +266,6 @@ supabase_legacy/  the old Supabase schema (no longer used; kept for reference)
 ## Known limitations
 
 - Each image is judged on its own. Bounding-box area is only an approximation of the damaged area, especially for long, thin cracks; a segmentation model would measure it more accurately.
-- Photos are served from `/uploads/` without a login check. A report marked "private" hides the record, but anyone who has the exact image URL can still open the photo.
+- A signed photo link keeps working until it expires (6–12 hours), even if someone copies it.
 - SQLite suits a single server and a demo. For many simultaneous users, the same tables can move to PostgreSQL (with PostGIS for map queries).
-- There are no password-reset emails; an admin resets passwords from the command line.
+- There are no password-reset emails yet; an admin resets passwords from the command line.

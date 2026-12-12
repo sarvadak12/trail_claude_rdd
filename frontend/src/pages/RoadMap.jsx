@@ -225,126 +225,6 @@ function Stat({ icon: Icon, label, children }) {
 }
 
 
-/* ───────────────────────── car & road drive scene ───────────────────────── */
-
-const TRAFFIC = [
-  { id: "a", body: "#e07a5f", delay: 0 },
-  { id: "b", body: "#6fa8dc", delay: -4 },
-  { id: "c", body: "#f2cc8f", delay: -8 },
-  { id: "d", body: "#9bc79b", delay: -12 },
-];
-
-function CarSvg({ id, body = "#e8e0a8", beam = true }) {
-  return (
-    <svg viewBox="0 0 200 48" className="block h-auto w-full overflow-visible">
-      {beam ? (
-        <>
-          <defs>
-            <linearGradient id={`rmBeam-${id}`} x1="0" x2="1" y1="0" y2="0">
-              <stop offset="0" stopColor="#fff6b8" stopOpacity=".75" />
-              <stop offset="1" stopColor="#fff6b8" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <polygon className="rm-beam" points="112,29 200,8 200,47" fill={`url(#rmBeam-${id})`} />
-        </>
-      ) : null}
-      <path
-        d="M6 32 C6 26 10 24 18 23 L32 14 C35 12 38 11 42 11 H70 C75 11 79 13 83 17 L92 23 C102 24 111 26 113 31 V35 C113 37 111 38 109 38 H10 C7 38 6 36 6 34 Z"
-        fill={body}
-      />
-      <path d="M6 31 H113" stroke="rgba(0,0,0,.18)" strokeWidth="1.2" />
-      <path d="M35 22 L43 15 H57 V22 Z" fill="#1d3a31" />
-      <path d="M61 15 H71 C74 15 76 17 80 22 H61 Z" fill="#1d3a31" />
-      <path d="M37 21 L44 16.5 H48 L42 21 Z" fill="#fff" opacity=".18" />
-      <rect x="106" y="26" width="6" height="3.6" rx="1.5" fill="#fff6b8" />
-      <rect x="6" y="26" width="3.5" height="3.6" rx="1.2" fill="#ff6b5e" />
-      {[30, 90].map((cx) => (
-        <g key={cx}>
-          <circle cx={cx} cy="38" r="8.5" fill="#101c16" />
-          <g className="rm-wheel">
-            <circle cx={cx} cy="38" r="5" fill="#d8ddd8" />
-            <path d={`M${cx} 33.5 V42.5 M${cx - 4.5} 38 H${cx + 4.5}`} stroke="#6f7f76" strokeWidth="1.4" />
-            <circle cx={cx} cy="38" r="1.5" fill="#6f7f76" />
-          </g>
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-function RoadDrive({ checked, flagged }) {
-  const reduce = useReducedMotion();
-
-  return (
-    <motion.section
-      aria-label="Road traffic animation"
-      className="rm-drive relative mb-8 h-[200px] overflow-hidden rounded-[28px] border border-border/60 shadow-[0_18px_50px_-24px_hsl(var(--primary)/.45)] sm:h-[220px]"
-      initial={reduce ? false : { opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-40px" }}
-      transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-    >
-      <div className="absolute inset-0" style={{ background: "linear-gradient(180deg,#14302a 0%,#2c5a46 52%,#d8c677 100%)" }} aria-hidden="true" />
-
-      {/* sun + clouds */}
-      <div className="rm-sun" aria-hidden="true" />
-      <div className="rm-cloud" style={{ top: "16%", animationDuration: "46s" }} aria-hidden="true" />
-      <div className="rm-cloud" style={{ top: "30%", animationDuration: "64s", animationDelay: "-22s", transform: "scale(.7)" }} aria-hidden="true" />
-
-      {/* parallax: skyline, hills, lamp posts */}
-      <div className="rm-layer rm-skyline" aria-hidden="true" />
-      <div className="rm-layer rm-hills" aria-hidden="true" />
-      <div className="rm-layer rm-posts" aria-hidden="true" />
-
-      {/* road */}
-      <div className="absolute inset-x-0 bottom-0 h-[58px] bg-[#1d2f26]" aria-hidden="true">
-        <div className="absolute inset-x-0 top-0 h-[3px] bg-white/25" />
-        <div className="rm-lane absolute inset-x-0 top-[28px] h-[3px]" />
-      </div>
-
-      {/* oncoming traffic: cars arrive one by one in the far lane */}
-      {TRAFFIC.map((car, index) => (
-        <div
-          key={car.id}
-          className={`rm-traffic ${index > 0 ? "rm-extra" : ""}`}
-          style={{ animationDelay: `${car.delay}s` }}
-          aria-hidden="true"
-        >
-          <div className="rm-flip">
-            <div className="rm-bob" style={{ animationDelay: `${index * -0.3}s` }}>
-              <CarSvg id={car.id} body={car.body} />
-            </div>
-          </div>
-        </div>
-      ))}
-
-      {/* the main car (near lane) */}
-      <div className="rm-car absolute bottom-[22px] left-[11%] w-[190px]" aria-hidden="true">
-        <div className="rm-speed absolute -left-8 top-[34px] h-[2px] w-8 rounded-full bg-white/50" />
-        <div className="rm-speed absolute -left-12 top-[44px] h-[2px] w-10 rounded-full bg-white/35" style={{ animationDelay: ".25s" }} />
-        <div className="rm-speed absolute -left-6 top-[54px] h-[2px] w-6 rounded-full bg-white/40" style={{ animationDelay: ".5s" }} />
-        <CarSvg id="main" body="#e8e0a8" />
-      </div>
-
-      {/* HUD */}
-      <div className="absolute left-4 top-4 z-10 rounded-[16px] border border-white/20 bg-black/35 px-4 py-2.5 text-white backdrop-blur-md">
-        <p className="rm-hud-title flex items-center gap-2 text-[11px] font-semibold tracking-[.14em] text-white/70">
-          <span className="relative flex h-2 w-2">
-            <span className="rm-live-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-          </span>
-          ROAD SCAN
-        </p>
-        <p className="mt-1 text-sm font-medium">
-          <span className="text-lg tabular-nums">{formatNumber(checked) ?? 0}</span> checked
-          <span className="mx-2 text-white/40">·</span>
-          <span className="text-lg tabular-nums text-[#ffb4a8]">{formatNumber(flagged) ?? 0}</span> flagged
-        </p>
-      </div>
-    </motion.section>
-  );
-}
-
 /* ───────────────────────── hero (same video as Reports) ───────────────────────── */
 
 function MapHero({ locations, mappableCount, attention, latest, refreshing, onRefresh, updatedAgo }) {
@@ -616,8 +496,6 @@ export default function RoadMap() {
 
       <main className="flex-1 px-5 pb-24 pt-10 sm:px-8 lg:px-[60px] lg:pb-32">
         <div className="mx-auto w-full max-w-7xl">
-          <RoadDrive checked={mappable.length} flagged={counts.poor + counts.critical} />
-
           {!showMap && !initialLoad ? (
             <StateBlock
               status={status}
@@ -896,9 +774,6 @@ export default function RoadMap() {
         @media (min-width: 640px) { .rm-radar { width: 250px; height: 250px; } }
         .rm-stat { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
         .rm-stat-label, .rm-live-text { color: rgba(255,255,255,.7); }
-        .rm-hud-title { color: rgba(255,255,255,.75); }
-        .rm-drive { position: relative; height: 200px; overflow: hidden; }
-        @media (min-width: 640px) { .rm-drive { height: 220px; } }
         .rm-map-grid { display: grid; gap: 1.5rem; }
         @media (min-width: 1024px) { .rm-map-grid { grid-template-columns: 1.4fr .6fr; } }
         .rm-map-box { position: relative; height: 420px; overflow: hidden; min-width: 0; }
@@ -908,45 +783,8 @@ export default function RoadMap() {
         @media (min-width: 1024px) { .rm-aside { height: 600px; } }
         .rm-list { flex: 1 1 0%; min-height: 0; overflow-y: auto; }
 
-        /* ── car & road scene ── */
-        .rm-layer { position: absolute; left: 0; right: 0; background-repeat: repeat-x; pointer-events: none; }
-        .rm-skyline { bottom: 58px; height: 90px; opacity: .5; background-size: 420px 100%;
-          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 90' preserveAspectRatio='none'%3E%3Cpath fill='%23ffffff' fill-opacity='.14' d='M0 90V52h26V30h22v22h18V40h30V18h24v34h20V44h28V26h22v26h24V36h30v16h18V22h26v30h30V46h30v44z'/%3E%3C/svg%3E");
-          animation: rmScrollSky 34s linear infinite; }
-        .rm-hills { bottom: 58px; height: 52px; background-size: 520px 100%;
-          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 520 52' preserveAspectRatio='none'%3E%3Cpath fill='%230f241c' fill-opacity='.55' d='M0 52V30C60 8 110 8 170 28S280 44 340 22 450 6 520 30V52z'/%3E%3C/svg%3E");
-          animation: rmScrollHills 18s linear infinite; }
-        .rm-posts { bottom: 58px; height: 74px; background-size: 260px 100%;
-          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 74'%3E%3Cpath d='M130 74V12h16' stroke='%23e8e0a8' stroke-opacity='.75' stroke-width='3' fill='none'/%3E%3Crect x='142' y='10' width='12' height='5' rx='2' fill='%23fff6b8'/%3E%3C/svg%3E");
-          animation: rmScrollPosts 2.1s linear infinite; }
-        @keyframes rmScrollSky { to { background-position-x: -420px; } }
-        @keyframes rmScrollHills { to { background-position-x: -520px; } }
-        @keyframes rmScrollPosts { to { background-position-x: -260px; } }
-
-        .rm-lane { background: repeating-linear-gradient(90deg, #e8e0a8 0 34px, transparent 34px 72px); background-size: 72px 100%; animation: rmScrollLane .55s linear infinite; }
-        @keyframes rmScrollLane { to { background-position-x: -72px; } }
-
-        .rm-sun { position: absolute; right: 12%; bottom: 62px; width: 74px; height: 74px; border-radius: 9999px;
-          background: radial-gradient(circle at 50% 50%, #fff3b0 0 40%, rgba(255,226,130,.55) 60%, rgba(255,226,130,0) 72%); animation: rmSun 6s ease-in-out infinite; }
-        @keyframes rmSun { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-5px) scale(1.06); } }
-        .rm-cloud { position: absolute; left: 0; width: 90px; height: 22px; border-radius: 9999px; background: rgba(255,255,255,.16); box-shadow: 26px -9px 0 6px rgba(255,255,255,.12); animation: rmCloud linear infinite; }
-        @keyframes rmCloud { from { left: -20%; } to { left: 110%; } }
-
-        .rm-traffic { position: absolute; left: 105%; bottom: 38px; width: 150px; animation: rmTraffic 16s linear infinite; }
-        @keyframes rmTraffic { 0% { left: 105%; } 58% { left: -24%; } 100% { left: -24%; } }
-        .rm-flip { transform: scaleX(-1); }
-        .rm-bob, .rm-car { animation: rmBob 1.1s ease-in-out infinite; }
-        @keyframes rmBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
-        .rm-wheel { transform-box: fill-box; transform-origin: center; animation: rmSpin .45s linear infinite; }
-        @keyframes rmSpin { to { transform: rotate(360deg); } }
-        .rm-beam { animation: rmBeam 2.4s ease-in-out infinite; }
-        @keyframes rmBeam { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
-        .rm-speed { animation: rmSpeed .9s linear infinite; }
-        @keyframes rmSpeed { from { transform: translateX(10px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(-26px); opacity: 0; } }
-
         @media (prefers-reduced-motion: reduce) {
-          .rm-blip, .rm-live-ping, .rm-pin-alert .rm-pin-ring, .rm-sel span, .rm-drive *, .rm-drive { animation: none !important; }
-          .rm-traffic { left: 55%; } .rm-extra { display: none; }
+          .rm-blip, .rm-live-ping, .rm-pin-alert .rm-pin-ring, .rm-sel span { animation: none !important; }
         }
       `}</style>
     </div>

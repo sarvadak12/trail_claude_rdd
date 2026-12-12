@@ -4,6 +4,7 @@ import PageShell from "@/components/roadwatch/PageShell";
 import PageIntro from "@/components/roadwatch/PageIntro";
 import StatTile from "@/components/roadwatch/StatTile";
 import StateBlock from "@/components/roadwatch/StateBlock";
+import MyReports from "@/components/roadwatch/MyReports";
 import useApi from "@/hooks/useApi";
 import { useAuth } from "@/lib/AuthContext";
 import { getUserProfile, updateUserProfile } from "@/services/api";
@@ -58,7 +59,7 @@ export default function Profile() {
       <PageIntro
         label="Profile"
         title="Your RoadWatch account."
-        description="Your signed-in details, and the profile your RoadWatch service holds for you."
+        description="Your signed-in details, your road activity and every report you have saved."
       />
 
       <div className="mt-12 grid gap-6 lg:grid-cols-[.85fr_1.15fr]">
@@ -193,6 +194,8 @@ export default function Profile() {
           )}
         </div>
       </div>
+
+      <MyReports />
     </PageShell>
   );
 }

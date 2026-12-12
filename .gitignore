@@ -1,6 +1,7 @@
 #env
 .env
 .env.*
+!.env.example
 
 # Logs
 /logs
@@ -42,3 +43,4 @@ backend/roadwatch.db
 backend/roadwatch.db-*
 backend/uploads/
 backend/.roadwatch_secret
+backend/dev_outbox/

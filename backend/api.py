@@ -4,23 +4,38 @@ RoadWatch REST API (accounts, reports, road history) — mounted at /api by app.
 Written with Starlette (the framework FastAPI is built on) so it can be tested
 without loading the YOLO model. Every response is JSON.
 
-Auth: POST /api/auth/login returns a token; send it as
-      Authorization: Bearer <token>
+Auth (see auth.py):
+  POST /api/auth/register              -> account created unverified, verification email sent (no token)
+  POST /api/auth/verify-email          -> {email, code} or {token} (the emailed link)
+  POST /api/auth/verify-email/resend   -> {email}
+  POST /api/auth/login                 -> {email, password}; emails a 6-digit code, returns {challenge_id}
+  POST /api/auth/login/verify          -> {challenge_id, code}; returns {token, user}  (the only way to get a token)
+  POST /api/auth/login/resend          -> {challenge_id}
+  POST /api/auth/logout                -> ends the session on the server
+Send the token as  Authorization: Bearer <token>
+
+Stored photos are served from /uploads/... only with a signed, expiring link (absolute() adds it), and the API
+only hands those links out for reports the viewer is allowed to see.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import io
 import json
 import os
+import time
+from urllib.parse import urlencode
 
 from PIL import Image, ImageOps
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+import auth
 import db
 import deterioration
 import osm_match
@@ -35,20 +50,52 @@ def ok(data, status: int = 200) -> JSONResponse:
     return JSONResponse(data, status_code=status)
 
 
-def fail(message: str, status: int = 400) -> JSONResponse:
-    return JSONResponse({"detail": message}, status_code=status)
+def fail(message: str, status: int = 400, code: str | None = None, extra: dict | None = None) -> JSONResponse:
+    body = {"detail": message}
+    if code:
+        body["code"] = code
+    if extra:
+        body.update(extra)
+    headers = {"Retry-After": str(int(extra["retry_after"]))} if extra and extra.get("retry_after") else None
+    return JSONResponse(body, status_code=status, headers=headers)
+
+
+def _bearer(request: Request) -> str | None:
+    header = request.headers.get("authorization", "")
+    return header[7:].strip() if header.lower().startswith("bearer ") else None
+
+
+def current_session(request: Request) -> dict | None:
+    """{"uid", "sid"} for a live session (created only after a correct sign-in code), else None."""
+    return db.read_session(_bearer(request))
 
 
 def current_user(request: Request) -> dict | None:
-    header = request.headers.get("authorization", "")
-    token = header[7:].strip() if header.lower().startswith("bearer ") else None
-    return db.get_user(db.read_token(token))
+    session = current_session(request)
+    return db.get_user(session["uid"]) if session else None
+
+
+# ── signed photo links ─────────────────────────────────────────────────────
+# A link is valid for 6–12 hours: the expiry is rounded up to a 6-hour step, so the same photo keeps the same
+# URL for a while (browser caching) while a copied link still stops working.
+IMAGE_LINK_STEP = 6 * 3600
+
+
+def _image_sig(path: str, exp: int) -> str:
+    return hmac.new(db._secret(), f"img:{path}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def sign_image_path(path: str) -> str:
+    exp = (int(time.time()) // IMAGE_LINK_STEP + 2) * IMAGE_LINK_STEP
+    return f"{path}?{urlencode({'exp': exp, 'sig': _image_sig(path, exp)})}"
 
 
 def absolute(request: Request, path: str | None) -> str | None:
-    """Stored image paths are relative (/uploads/...); hand out full URLs."""
+    """Stored image paths are relative (/uploads/...); hand out full, signed URLs."""
     if not path or path.startswith("http"):
         return path
+    if path.startswith("/uploads/"):
+        path = sign_image_path(path)
     return str(request.base_url).rstrip("/") + path
 
 
@@ -64,7 +111,7 @@ def guarded(handler):
         try:
             return await handler(request)
         except db.DBError as exc:
-            return fail(str(exc), exc.status)
+            return fail(str(exc), exc.status, getattr(exc, "code", None), getattr(exc, "extra", None))
         except (ValueError, json.JSONDecodeError) as exc:
             return fail(f"Invalid request: {exc}", 400)
     return wrapper
@@ -84,16 +131,51 @@ async def body_json(request: Request) -> dict:
 
 @guarded
 async def register(request: Request):
+    """Creates an UNVERIFIED account and emails a verification code + link. No token is issued here."""
     data = await body_json(request)
-    user = db.create_user(data.get("email"), data.get("password"), data.get("full_name"))
-    return ok({"token": db.make_token(user["id"]), "user": user}, 201)
+    result = await run_in_threadpool(auth.register, data.get("email"), data.get("password"), data.get("full_name"))
+    return ok(result, 201)
+
+
+@guarded
+async def verify_email(request: Request):
+    data = await body_json(request)
+    return ok(await run_in_threadpool(auth.verify_email, data.get("email"), data.get("code"), data.get("token")))
+
+
+@guarded
+async def resend_verification(request: Request):
+    data = await body_json(request)
+    return ok(await run_in_threadpool(auth.resend_verification, data.get("email")))
 
 
 @guarded
 async def login(request: Request):
+    """Step 1: email + password. Emails a sign-in code and returns a challenge id (not a session)."""
     data = await body_json(request)
-    user = db.authenticate(data.get("email"), data.get("password"))
-    return ok({"token": db.make_token(user["id"]), "user": user})
+    return ok(await run_in_threadpool(auth.start_login, data.get("email"), data.get("password")))
+
+
+@guarded
+async def login_verify(request: Request):
+    """Step 2: challenge id + code. The only place a session token is created."""
+    data = await body_json(request)
+    return ok(await run_in_threadpool(auth.verify_login, data.get("challenge_id"), data.get("code"),
+                                      request.headers.get("user-agent")))
+
+
+@guarded
+async def login_resend(request: Request):
+    data = await body_json(request)
+    return ok(await run_in_threadpool(auth.resend_login, data.get("challenge_id")))
+
+
+@guarded
+async def logout(request: Request):
+    session = current_session(request)
+    if session:
+        db.revoke_session(session["sid"])
+    return ok({"ok": True})
 
 
 @guarded
@@ -103,17 +185,19 @@ async def me(request: Request):
         return fail("Not signed in.", 401)
     if request.method == "PATCH":
         data = await body_json(request)
-        user = db.update_user(user["id"], data.get("full_name"), data.get("avatar_url"))
+        name = data.get("full_name")
+        user = db.update_user(user["id"], db.validate_full_name(name) if name is not None else None,
+                              data.get("avatar_url"))
     return ok({**user, **db.user_stats(user["id"])})
 
 
 @guarded
 async def password(request: Request):
-    user = current_user(request)
-    if not user:
+    session = current_session(request)
+    if not session:
         return fail("Not signed in.", 401)
     data = await body_json(request)
-    db.change_password(user["id"], data.get("current_password"), data.get("new_password"))
+    db.change_password(session["uid"], data.get("current_password"), data.get("new_password"), session["sid"])
     return ok({"ok": True})
 
 
@@ -133,6 +217,24 @@ def _store_image(raw: bytes, report_id: str) -> str:
     name = f"{report_id}.jpg"
     img.save(os.path.join(folder, name), "JPEG", quality=85)
     return f"/uploads/reports/{name}"
+
+
+def _upload_file(path: str | None) -> str | None:
+    """Absolute file path for a stored "/uploads/..." path, or None if it points outside the upload folder."""
+    if not path or not path.startswith("/uploads/"):
+        return None
+    root = os.path.realpath(UPLOAD_DIR)
+    target = os.path.realpath(os.path.join(root, path[len("/uploads/"):].split("?", 1)[0].replace("/", os.sep)))
+    return target if target.startswith(root + os.sep) else None
+
+
+def _remove_upload(path: str | None) -> None:
+    target = _upload_file(path)
+    if target and os.path.isfile(target):
+        try:
+            os.remove(target)
+        except OSError:
+            pass
 
 
 def voter_key(request: Request, viewer: dict | None) -> str | None:
@@ -195,14 +297,30 @@ async def reports(request: Request):
         # Score is recomputed here from the detections, so it always follows scoring.py.
         scored = assess(clean)
 
-    rid = data.get("id") or db.new_id()
+    rid = str(data.get("id") or db.new_id())
     data["id"] = rid
-    image_path = None
+    uid = (viewer or {}).get("id")
+
+    # Ownership first, before anything is written: an existing id that belongs to someone else is refused
+    # (otherwise their stored photo could be overwritten), and a retry of one's own save returns the saved report.
+    exists, owner = db.report_owner(rid)
+    if exists:
+        if owner != uid:
+            return fail("A report with this id already exists.", 409, "id_taken")
+        return ok(with_urls(request, db.get_report(rid, viewer)), 201)
+
+    raw = b""
     upload = form.get("image")
     if upload is not None and hasattr(upload, "read"):
         raw = await upload.read()
-        if raw:
-            image_path = _store_image(raw, rid)
+    if raw and not db._text(data.get("image_hash")):
+        data["image_hash"] = hashlib.sha256(raw).hexdigest()
+    if uid:
+        dup = db.find_duplicate_report(uid, db._text(data.get("image_hash")))
+        if dup:
+            return fail("You have already saved a report for this photo.", 409, "duplicate_report",
+                        {"existing_report_id": dup})
+    image_path = _store_image(raw, rid) if raw else None
 
     # Road + address are resolved on the server (OSM road-segment match, then address lookup, then the
     # name the app sent). Done before the database write so slow lookups never hold the database lock.
@@ -213,7 +331,11 @@ async def reports(request: Request):
                                        "postcode", "full_address", "location") if k in data}
         resolved = await run_in_threadpool(osm_match.resolve_location, lat, lng, hints)
 
-    rid = db.save_report(data, viewer, image_path, scored, resolved)
+    try:
+        rid = db.save_report(data, viewer, image_path, scored, resolved)
+    except Exception:
+        _remove_upload(image_path)      # the database write failed: do not leave an orphaned photo behind
+        raise
     return ok(with_urls(request, db.get_report(rid, viewer)), 201)
 
 
@@ -222,11 +344,7 @@ async def report_detail(request: Request):
     viewer = current_user(request)
     rid = request.path_params["report_id"]
     if request.method == "DELETE":
-        path = db.delete_report(rid, viewer)
-        if path and path.startswith("/uploads/"):
-            file_path = os.path.join(UPLOAD_DIR, path[len("/uploads/"):].replace("/", os.sep))
-            if os.path.isfile(file_path):
-                os.remove(file_path)
+        _remove_upload(db.delete_report(rid, viewer))
         return ok({"ok": True})
     if request.method == "PATCH":
         return ok(with_urls(request, db.update_report(rid, viewer, await body_json(request))))
@@ -315,9 +433,40 @@ async def users(request: Request):
     return ok(db.list_users())
 
 
+async def serve_upload(scope, receive, send):
+    """ASGI app mounted at /uploads by app.py: serves a stored photo only with a valid, unexpired signature."""
+    request = Request(scope, receive)
+    if request.method not in ("GET", "HEAD"):
+        await Response(status_code=405)(scope, receive, send)
+        return
+    # Starlette versions differ on whether a mounted app sees the full path or the part after the mount point.
+    raw_path, root = scope.get("path") or "", scope.get("root_path") or ""
+    rel = raw_path[len(root):] if root and raw_path.startswith(root) else raw_path
+    path = "/uploads" + rel
+    q = request.query_params
+    try:
+        exp = int(q.get("exp") or 0)
+    except ValueError:
+        exp = 0
+    sig = q.get("sig") or ""
+    valid = exp > time.time() and hmac.compare_digest(sig, _image_sig(path, exp))
+    target = _upload_file(path) if valid else None
+    if not target or not os.path.isfile(target):
+        await JSONResponse({"detail": "Not found."}, status_code=404)(scope, receive, send)
+        return
+    response = FileResponse(target, headers={"Cache-Control": "private, max-age=3600",
+                                             "X-Content-Type-Options": "nosniff"})
+    await response(scope, receive, send)
+
+
 routes = [
     Route("/auth/register", register, methods=["POST"]),
+    Route("/auth/verify-email", verify_email, methods=["POST"]),
+    Route("/auth/verify-email/resend", resend_verification, methods=["POST"]),
     Route("/auth/login", login, methods=["POST"]),
+    Route("/auth/login/verify", login_verify, methods=["POST"]),
+    Route("/auth/login/resend", login_resend, methods=["POST"]),
+    Route("/auth/logout", logout, methods=["POST"]),
     Route("/auth/me", me, methods=["GET", "PATCH"]),
     Route("/auth/password", password, methods=["POST"]),
     Route("/reports", reports, methods=["GET", "POST"]),

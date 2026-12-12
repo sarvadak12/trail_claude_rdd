@@ -19,10 +19,12 @@ os.environ["ROADWATCH_DB"] = os.path.join(TMP, "test.db")
 os.environ["ROADWATCH_UPLOADS"] = os.path.join(TMP, "uploads")
 os.environ["ROADWATCH_SECRET"] = "test-secret"
 os.environ["ROADWATCH_OSM"] = "0"          # no network in tests; OSM logic is tested with fixtures
+os.environ["ROADWATCH_EMAIL_BACKEND"] = "memory"   # verification / sign-in emails are captured in mailer.OUTBOX
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PIL import Image  # noqa: E402
 
+import mailer  # noqa: E402
 from api import api_app  # noqa: E402
 
 
@@ -71,10 +73,55 @@ def call(method, path, *, json_body=None, form=None, files=None, token=None, que
     return out["status"], (json.loads(out["body"]) if out["body"] else None)
 
 
-def jpeg_bytes(w=800, h=600):
+_shade = iter(range(10 ** 6))
+
+
+def jpeg_bytes(w=800, h=600, unique=True):
+    """A small JPEG. Each call gives a different photo (a duplicate photo of the same user is refused)."""
+    img = Image.new("RGB", (w, h), (90, 90, 90))
+    if unique:
+        n = next(_shade)
+        for i in range(24):                       # a few pixels encode a counter -> different bytes / hash
+            img.putpixel((i, 0), (255, 255, 255) if (n >> i) & 1 else (0, 0, 0))
     buf = io.BytesIO()
-    Image.new("RGB", (w, h), (90, 90, 90)).save(buf, "JPEG")
+    img.save(buf, "JPEG")
     return buf.getvalue()
+
+
+# ── accounts: register -> verify email -> sign in with password + emailed code ──
+
+def last_email(to):
+    for m in reversed(mailer.OUTBOX):
+        if m["to"] == to.lower():
+            return m
+    raise AssertionError(f"no email to {to}")
+
+
+def code_in(message):
+    import re
+    return re.search(r"\b(\d{6})\b", message["text"]).group(1)
+
+
+def link_token_in(message):
+    import re
+    from urllib.parse import unquote
+    return unquote(re.search(r"verify-email\?token=([^\s]+)", message["text"]).group(1))
+
+
+def register_verified(email, password, name):
+    s, body = call("POST", "/auth/register", json_body={"email": email, "password": password, "full_name": name})
+    assert s == 201 and body["status"] == "verification_required" and "token" not in body, body
+    s, body = call("POST", "/auth/verify-email", json_body={"email": email, "code": code_in(last_email(email))})
+    assert s == 200 and body == {"verified": True}, body
+
+
+def login_token(email, password):
+    s, ch = call("POST", "/auth/login", json_body={"email": email, "password": password})
+    assert s == 200 and ch["otp_required"] and "token" not in ch, ch
+    s, body = call("POST", "/auth/login/verify",
+                   json_body={"challenge_id": ch["challenge_id"], "code": code_in(last_email(email))})
+    assert s == 200 and body["token"], body
+    return body["token"], body["user"]
 
 
 def save_analysis(token, lat, lng, dets, place="MG Road", public=True, rid=None):
@@ -90,19 +137,22 @@ CRACK = {"class_name": "D00_longitudinal_crack", "confidence": 0.6, "affected_ar
 
 @pytest.fixture(scope="module")
 def tokens():
-    s, admin = call("POST", "/auth/register", json_body={"email": "Admin@x.com", "password": "secret1", "full_name": "Admin"})
-    assert s == 201 and admin["user"]["role"] == "admin"          # first account = admin
-    s, user = call("POST", "/auth/register", json_body={"email": "u@x.com", "password": "secret2", "full_name": "Sarva"})
-    assert s == 201 and user["user"]["role"] == "user"
-    return admin["token"], user["token"]
+    register_verified("admin@x.com", "secret123", "Admin")
+    admin, admin_user = login_token("Admin@x.com", "secret123")
+    assert admin_user["role"] == "admin"                          # first account = admin
+    register_verified("u@x.com", "secret234", "Sarva")
+    user, user_row = login_token("u@x.com", "secret234")
+    assert user_row["role"] == "user"
+    return admin, user
 
 
 def test_auth(tokens):
     _, user = tokens
-    assert call("POST", "/auth/register", json_body={"email": "u@x.com", "password": "secret2"})[0] == 409
+    assert call("POST", "/auth/register", json_body={"email": "u@x.com", "password": "secret234",
+                                                     "full_name": "X"})[0] == 409
     assert call("POST", "/auth/login", json_body={"email": "u@x.com", "password": "wrong"})[0] == 401
-    s, body = call("POST", "/auth/login", json_body={"email": "U@X.com", "password": "secret2"})
-    assert s == 200 and body["token"]
+    s, body = call("POST", "/auth/login", json_body={"email": "U@X.com", "password": "secret234"})
+    assert s == 200 and body["otp_required"] and "token" not in body
     s, me = call("GET", "/auth/me", token=user)
     assert s == 200 and me["email"] == "u@x.com" and me["full_name"] == "Sarva"
     assert call("GET", "/auth/me", token="garbage")[0] == 401
@@ -121,7 +171,7 @@ def test_analysis_report_grouping_history_and_trend(tokens):
     s, r1 = save_analysis(user, 18.520000, 73.856700, [CRACK])
     assert s == 201, r1
     assert r1["road_quality_score"] > 90 and r1["quality_category"] == "Good"
-    assert r1["image_url"].startswith("http://testserver/uploads/reports/")
+    assert r1["image_url"].startswith("http://testserver/uploads/reports/") and "sig=" in r1["image_url"]
     assert r1["road_areas"]["road_name"] == "MG Road"
     assert r1["damage_detections"][0]["damage_type"] == "longitudinal_crack"
     assert r1["profiles"]["full_name"] == "Sarvada"
@@ -197,7 +247,8 @@ def test_bad_image_rejected(tokens):
 def test_delete_permissions_and_stats(tokens):
     admin, user = tokens
     s, r = save_analysis(user, 21.0, 76.0, [CRACK], place="Delete Rd")
-    other = call("POST", "/auth/register", json_body={"email": "o@x.com", "password": "secret3"})[1]["token"]
+    register_verified("o@x.com", "secret345", "Other")
+    other, _ = login_token("o@x.com", "secret345")
     assert call("DELETE", f"/reports/{r['id']}", token=other)[0] == 403
     assert call("DELETE", f"/reports/{r['id']}", token=user)[0] == 200
     assert call("GET", f"/reports/{r['id']}", token=admin)[0] == 404

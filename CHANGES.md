@@ -1,3 +1,36 @@
+# Fix: no sign-in code email / "Backend error (404)" on Resend code
+
+- Frontend (`lib/authFlow.js`, `lib/AuthContext.jsx`): the code screen opens only for a real sign-in challenge.
+  An outdated backend (which answers login with a token, sends no email and has no `/api/auth/login/resend`)
+  now gets a clear "restart the backend" message instead of an empty code screen and a 404 on Resend.
+- Backend (`mailer.py`, `app.py`): start-up report of the email settings (no secrets) with warnings for a missing
+  `.env`, SMTP host, password or sender and for the development `file` outbox; each send/failure logged with the
+  reason; SMTP security follows the port when not set (465 -> ssl); `python mailer.py check|test`;
+  `GET /` shows `"auth_flow": "email-otp-v1"`.
+- Tests: 7 new backend tests (SMTP delivery of login + resend codes, SMTP login rejected -> 503 without a session,
+  unreachable server, port/security, start-up report, file mode, auth routes registered) and
+  `frontend/src/lib/authFlow.test.mjs`.
+
+---
+
+# Accounts: email verification, sign-in codes, report history; Road Map clean-up
+
+- Registration stores the account unverified and emails a 6-digit code + link (`backend/auth.py`,
+  `backend/mailer.py`). Every sign-in needs a 6-digit code emailed to the account (5 min, single use,
+  5 attempts, 45 s resend cooldown, hourly cap). Tokens are only issued after the code is verified.
+- Server-side sessions (`auth_sessions`): logout and password changes really end sessions; old tokens are refused.
+- Database (automatic, repeatable, backed up first): `users.email_verified`, `users.email_verified_at`, new
+  `auth_codes`, `auth_sessions`, `auth_events` tables. See `backend/migrations/001_email_verification_otp_sessions.sql`.
+- Reports: a user can no longer overwrite another user's photo by re-using a report id; failed saves remove the
+  stored photo; the same photo cannot be saved twice by one user; photos are served only via signed, expiring
+  links; reporters' emails are no longer returned to other users; `mine=1` without a session returns nothing.
+- Frontend: sign-in code and email-verification screens (`CodeStep.jsx`), `/verify-email` page for the link,
+  "My reports" on the Profile page, protected pages return to where you were after signing in.
+- Road Map page: removed the animated road / moving-cars section under the hero (`RoadDrive` and its CSS).
+- New tests: `backend/test_auth_otp.py` (35 tests); `test_api.py` uses the new sign-in flow.
+
+---
+
 # UI polish (interaction and motion)
 
 - Results page and saved reports: detections are linked to the photo. Pointing at (or tabbing to) a

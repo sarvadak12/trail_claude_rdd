@@ -32,6 +32,10 @@ export class ApiError extends Error {
     this.kind = info.kind || "http";
     this.status = info.status ?? null;
     this.path = info.path || "";
+    // Machine-readable reason from the backend (e.g. "otp_incorrect", "email_not_verified") and its extra fields
+    // (attempts_left, retry_after, existing_report_id …).
+    this.code = info.code || null;
+    this.data = info.data || null;
   }
 }
 
@@ -88,7 +92,13 @@ async function backendRequest(path, { method = "POST", formData, json, signal, q
   if (!response.ok) {
     const detail = payload?.detail;
     const msg = payload?.message || payload?.error || (typeof detail === "string" ? detail : null) || `Backend error (${response.status})`;
-    throw new ApiError(String(msg), { kind: "http", status: response.status, path });
+    throw new ApiError(String(msg), {
+      kind: "http",
+      status: response.status,
+      path,
+      code: payload && typeof payload === "object" ? payload.code : null,
+      data: payload && typeof payload === "object" ? payload : null,
+    });
   }
   return payload;
 }
@@ -97,10 +107,24 @@ const apiGet = (path, query) => backendRequest(`/api${path}`, { method: "GET", q
 
 /* ─────────────────────────── Accounts ─────────────────────────────────── */
 
+// Sign-in is two steps. authLogin checks the password and makes the backend email a 6-digit code; it returns
+// { otp_required, challenge_id, email (masked), expires_in, resend_in } and never a token. Only
+// authVerifyLogin (challenge id + the emailed code) returns { token, user }. The code itself is never stored.
 export const authLogin = (email, password) =>
   backendRequest("/api/auth/login", { json: { email, password } });
+export const authVerifyLogin = (challengeId, code) =>
+  backendRequest("/api/auth/login/verify", { json: { challenge_id: challengeId, code } });
+export const authResendLogin = (challengeId) =>
+  backendRequest("/api/auth/login/resend", { json: { challenge_id: challengeId } });
+export const authLogout = () => backendRequest("/api/auth/logout", { json: {} });
+
+// Registration creates an unverified account and emails a verification code + link (no token).
 export const authRegister = (email, password, fullName) =>
-  backendRequest("/api/auth/register", { json: { email, password, full_name: fullName || undefined } });
+  backendRequest("/api/auth/register", { json: { email, password, full_name: fullName } });
+export const authVerifyEmail = ({ email, code, token } = {}) =>
+  backendRequest("/api/auth/verify-email", { json: token ? { token } : { email, code } });
+export const authResendVerification = (email) =>
+  backendRequest("/api/auth/verify-email/resend", { json: { email } });
 export const authMe = () => apiGet("/auth/me");
 export const changePassword = (currentPassword, newPassword) =>
   backendRequest("/api/auth/password", { json: { current_password: currentPassword, new_password: newPassword } });
@@ -151,6 +175,7 @@ function normalizeReport(row) {
     description: row.description ?? null,
     locationSource: row.location_source ?? null,
     isPublic: row.is_public ?? null,
+    isOwner: row.is_owner ?? null,
     reporterName: row.profiles?.full_name ?? row.name ?? null,
     address: row.location ?? null,
     city: row.road_areas?.city ?? null,
@@ -434,6 +459,7 @@ const reportQuery = (filters = {}) => ({
   damage_type: filters.damage_type,
   search: filters.search?.trim(),
   sort: filters.sort,
+  mine: filters.mine ? true : undefined,   // only the signed-in user's own reports (checked on the server)
 });
 export async function getRoadReports(filters = {}) {
   const limit = filters.page && filters.limit ? filters.limit : 50;
@@ -951,7 +977,12 @@ export const api = {
   analyzeRoadFrame,
   uploadRoadImage,
   authLogin,
+  authVerifyLogin,
+  authResendLogin,
+  authLogout,
   authRegister,
+  authVerifyEmail,
+  authResendVerification,
   authMe,
   changePassword,
   getRoadReports,

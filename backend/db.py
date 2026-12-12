@@ -23,6 +23,8 @@ Only the Python standard library is used. Command line (run inside backend/):
     python db.py make-admin you@example.com
     python db.py make-user you@example.com
     python db.py reset-password you@example.com NewPassword123
+    python db.py verify-email you@example.com   mark an email address as verified (admin tool)
+    python db.py migrate                     create missing tables / columns / indexes (safe to repeat)
     python db.py backfill-osm [limit]        OSM-match patches that have no OSM status yet (locked names kept)
     python db.py find-duplicates             list patches that look like duplicates (report only, no merge)
 """
@@ -35,6 +37,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -51,7 +54,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("ROADWATCH_DB", os.path.join(HERE, "roadwatch.db"))
 GROUP_RADIUS_M = 50.0              # a segment is ~100 m of one road (50 m either side of its centre).
                                    # The schema default below (75.0) is never used: every insert passes this value.
-TOKEN_TTL_S = 7 * 24 * 3600        # stay signed in for a week
+TOKEN_TTL_S = int(float(os.getenv("ROADWATCH_SESSION_HOURS") or 168) * 3600)   # session length (default: one week)
 TREND_THRESHOLD = 5.0              # score change treated as noise
 
 _lock = threading.Lock()
@@ -171,15 +174,58 @@ CREATE TABLE IF NOT EXISTS notifications (
   is_read    INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+
+-- One-time codes: email verification (code + link) and the sign-in OTP (see auth.py).
+-- Only keyed hashes are stored, never the code or the link token itself.
+CREATE TABLE IF NOT EXISTS auth_codes (
+  id                   TEXT PRIMARY KEY,          -- also the sign-in "challenge id" handed to the browser
+  user_id              TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose              TEXT NOT NULL CHECK (purpose IN ('verify_email', 'login')),
+  code_hash            TEXT NOT NULL,             -- HMAC-SHA256(server secret, purpose:id:code)
+  link_hash            TEXT,                      -- SHA-256 of the verification-link token (verify_email only)
+  attempts             INTEGER NOT NULL DEFAULT 0,
+  send_count           INTEGER NOT NULL DEFAULT 1,
+  expires_at           REAL NOT NULL,             -- epoch seconds: the current code
+  challenge_expires_at REAL NOT NULL,             -- epoch seconds: the whole request (resends included)
+  last_sent_at         REAL NOT NULL,
+  consumed_at          TEXT,                      -- set once, by the one successful verification
+  invalidated_at       TEXT,                      -- replaced by a newer code, or locked after too many attempts
+  invalidated_reason   TEXT,
+  created_at           TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_codes_user_idx ON auth_codes (user_id, purpose, created_at);
+CREATE INDEX IF NOT EXISTS auth_codes_link_idx ON auth_codes (link_hash);
+
+-- Signed-in sessions. A token is only accepted while its session row exists, is not revoked and has not expired,
+-- so logging out (or changing the password) really ends a session on the server.
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   TEXT NOT NULL,
+  expires_at   REAL NOT NULL,
+  revoked_at   TEXT,
+  user_agent   TEXT
+);
+CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions (user_id);
+
+-- Rate-limit log: codes emailed and failed password attempts (no codes or passwords are stored here).
+CREATE TABLE IF NOT EXISTS auth_events (
+  key   TEXT NOT NULL,          -- user id or normalised email
+  kind  TEXT NOT NULL,          -- send_verify_email | send_login | login_failed
+  at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_events_idx ON auth_events (key, kind, at);
 """
 
 
 class DBError(Exception):
-    """Raised with a user-facing message and an HTTP status."""
+    """Raised with a user-facing message and an HTTP status (+ an optional machine-readable code and extra fields)."""
 
-    def __init__(self, message: str, status: int = 400):
+    def __init__(self, message: str, status: int = 400, code: str | None = None, **extra):
         super().__init__(message)
         self.status = status
+        self.code = code
+        self.extra = extra
 
 
 # ── connection ──────────────────────────────────────────────────────────────
@@ -236,6 +282,12 @@ MIGRATIONS = {
         ("osm_way_id", "TEXT"),
         ("address_json", "TEXT"),            # {locality, city, district, state, postcode, full_address}
     ],
+    "users": [
+        # Accounts that existed before email verification start unverified (0). Signing in sends them a
+        # verification code first, so no one is locked out and no account is trusted without proof of the email.
+        ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ("email_verified_at", "TEXT"),
+    ],
 }
 
 
@@ -284,8 +336,14 @@ def migrate() -> list[str]:
     with connect() as conn:
         for table, col, decl in _missing_columns(conn):     # re-check inside the lock
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
-        conn.execute("CREATE INDEX IF NOT EXISTS road_areas_osm_way_idx ON road_areas (osm_way_id)")
     return [f"{t}.{c}" for t, c, _ in missing]
+
+
+# Indexes on migrated columns (created after the columns exist; IF NOT EXISTS makes them safe to repeat).
+POST_MIGRATION_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS road_areas_osm_way_idx ON road_areas (osm_way_id)",
+    "CREATE INDEX IF NOT EXISTS road_reports_user_hash_idx ON road_reports (user_id, image_hash)",
+)
 
 
 def init_db() -> None:
@@ -293,6 +351,9 @@ def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
     migrate()
+    with connect() as conn:
+        for sql in POST_MIGRATION_INDEXES:
+            conn.execute(sql)
 
 
 # ── passwords & tokens ─────────────────────────────────────────────────────
@@ -335,33 +396,123 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def make_token(user_id: str) -> str:
-    body = _b64(json.dumps({"uid": user_id, "exp": int(time.time()) + TOKEN_TTL_S}).encode())
-    sig = _b64(hmac.new(_secret(), body.encode(), hashlib.sha256).digest())
-    return f"{body}.{sig}"
+def _sign(body: str) -> str:
+    return _b64(hmac.new(_secret(), body.encode(), hashlib.sha256).digest())
 
 
-def read_token(token: str | None) -> str | None:
-    if not token or "." not in token:
+def make_token(user_id: str, session_id: str, expires_at: float) -> str:
+    """Signed bearer token for one server-side session (see create_session)."""
+    body = _b64(json.dumps({"uid": user_id, "sid": session_id, "exp": int(expires_at)}).encode())
+    return f"{body}.{_sign(body)}"
+
+
+def _token_claims(token: str | None) -> dict | None:
+    if not token or "." not in token or len(token) > 2048:
         return None
     body, sig = token.rsplit(".", 1)
-    expected = _b64(hmac.new(_secret(), body.encode(), hashlib.sha256).digest())
-    if not hmac.compare_digest(sig, expected):
+    if not hmac.compare_digest(sig, _sign(body)):
         return None
     try:
         data = json.loads(_unb64(body))
     except Exception:
         return None
-    if int(data.get("exp", 0)) < time.time():
+    if not isinstance(data, dict) or int(data.get("exp", 0)) < time.time():
         return None
-    return data.get("uid")
+    # Tokens from before sign-in codes existed carry no session id: they are no longer accepted,
+    # so everyone signs in once more through email + password + OTP.
+    if not data.get("uid") or not data.get("sid"):
+        return None
+    return data
+
+
+def create_session(user_id: str, user_agent: str | None = None) -> str:
+    """Start a session (only called after a successful sign-in code). Returns the bearer token."""
+    sid = secrets.token_urlsafe(32)
+    expires = time.time() + TOKEN_TTL_S
+    with connect() as conn:
+        conn.execute("DELETE FROM auth_sessions WHERE user_id = ? AND (expires_at < ? OR revoked_at IS NOT NULL)",
+                     (user_id, time.time() - 30 * 24 * 3600))
+        conn.execute("INSERT INTO auth_sessions (id, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)",
+                     (sid, user_id, now(), expires, (user_agent or "")[:200] or None))
+    return make_token(user_id, sid, expires)
+
+
+def read_session(token: str | None) -> dict | None:
+    """{"uid", "sid"} for a live session of a verified account, otherwise None."""
+    claims = _token_claims(token)
+    if not claims:
+        return None
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT s.user_id FROM auth_sessions s JOIN users u ON u.id = s.user_id"
+            " WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.email_verified = 1",
+            (claims["sid"], time.time())).fetchone()
+    if row is None or row["user_id"] != claims["uid"]:
+        return None
+    return {"uid": claims["uid"], "sid": claims["sid"]}
+
+
+def read_token(token: str | None) -> str | None:
+    session = read_session(token)
+    return session["uid"] if session else None
+
+
+def revoke_session(session_id: str | None) -> None:
+    if not session_id:
+        return
+    with connect() as conn:
+        conn.execute("UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", (now(), session_id))
+
+
+def revoke_user_sessions(user_id: str, keep_session_id: str | None = None) -> int:
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id IS NOT ?",
+            (now(), user_id, keep_session_id))
+        return cur.rowcount
 
 
 # ── users ───────────────────────────────────────────────────────────────────
 
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                      r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+
+
+def normalise_email(email) -> str:
+    return (email or "").strip().lower() if isinstance(email, str) else ""
+
+
+def validate_email(email) -> str:
+    email = normalise_email(email)
+    if len(email) > 254 or not EMAIL_RE.match(email) or "." not in email.rsplit("@", 1)[-1]:
+        raise DBError("Enter a valid email address.", code="invalid_email")
+    return email
+
+
+def validate_password(password) -> str:
+    """New passwords: 8–128 characters with at least one letter and one digit. (Old passwords still sign in.)"""
+    if not isinstance(password, str) or len(password) < 8:
+        raise DBError("Password must be at least 8 characters.", code="weak_password")
+    if len(password) > 128:
+        raise DBError("Password must be at most 128 characters.", code="weak_password")
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
+        raise DBError("Password must contain at least one letter and one number.", code="weak_password")
+    return password
+
+
+def validate_full_name(name) -> str:
+    name = " ".join(name.split()) if isinstance(name, str) else ""
+    if not name:
+        raise DBError("Enter your full name.", code="invalid_name")
+    if len(name) > 100:
+        raise DBError("Full name must be at most 100 characters.", code="invalid_name")
+    return name
+
+
 def public_user(row) -> dict | None:
     if row is None:
         return None
+    keys = row.keys()
     return {
         "id": row["id"],
         "email": row["email"],
@@ -369,36 +520,56 @@ def public_user(row) -> dict | None:
         "role": row["role"],
         "avatar_url": row["avatar_url"],
         "created_at": row["created_at"],
+        "email_verified": bool(row["email_verified"]) if "email_verified" in keys else False,
     }
 
 
-def create_user(email: str, password: str, full_name: str | None = None) -> dict:
-    email = (email or "").strip().lower()
-    if "@" not in email or "." not in email.split("@")[-1]:
-        raise DBError("Enter a valid email address.")
-    if len(password or "") < 6:
-        raise DBError("Password must be at least 6 characters.")
+def create_user(email: str, password: str, full_name: str | None = None, verified: bool = False) -> dict:
+    """Insert an account (unverified unless `verified`). Registration goes through auth.register()."""
+    email = validate_email(email)
+    validate_password(password)
+    full_name = validate_full_name(full_name)
     with connect() as conn:
         if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
-            raise DBError("An account with this email already exists.", 409)
+            raise DBError("An account with this email already exists.", 409, code="email_taken")
         # The very first account becomes admin, so a fresh install has one.
         is_first = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
         uid, ts = new_id(), now()
         conn.execute(
-            "INSERT INTO users (id, email, full_name, password_hash, role, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (uid, email, (full_name or "").strip() or None, hash_password(password),
-             "admin" if is_first else "user", ts, ts),
+            "INSERT INTO users (id, email, full_name, password_hash, role, created_at, updated_at,"
+            " email_verified, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (uid, email, full_name, hash_password(password),
+             "admin" if is_first else "user", ts, ts, 1 if verified else 0, ts if verified else None),
         )
         return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
 
 
-def authenticate(email: str, password: str) -> dict:
+def get_user_row_by_email(email) -> sqlite3.Row | None:
     with connect() as conn:
-        row = conn.execute("SELECT * FROM users WHERE email = ?", ((email or "").strip().lower(),)).fetchone()
-    if row is None or not verify_password(password or "", row["password_hash"]):
-        raise DBError("Invalid email or password.", 401)
+        return conn.execute("SELECT * FROM users WHERE email = ?", (normalise_email(email),)).fetchone()
+
+
+# A fixed hash so a wrong email costs the same time as a wrong password (no account probing by timing).
+_DUMMY_HASH = None
+
+
+def authenticate(email: str, password: str) -> dict:
+    global _DUMMY_HASH
+    row = get_user_row_by_email(email)
+    if row is None:
+        _DUMMY_HASH = _DUMMY_HASH or hash_password(secrets.token_hex(8))
+        verify_password(password or "", _DUMMY_HASH)
+        raise DBError("Invalid email or password.", 401, code="invalid_credentials")
+    if not verify_password(password or "", row["password_hash"]):
+        raise DBError("Invalid email or password.", 401, code="invalid_credentials")
     return public_user(row)
+
+
+def mark_email_verified(user_id: str) -> dict:
+    with connect() as conn:
+        conn.execute("UPDATE users SET email_verified = 1, email_verified_at = COALESCE(email_verified_at, ?),"
+                     " updated_at = ? WHERE id = ?", (now(), now(), user_id))
+        return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
 
 
 def get_user(user_id: str | None) -> dict | None:
@@ -419,27 +590,37 @@ def update_user(user_id: str, full_name=None, avatar_url=None) -> dict:
         return public_user(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
 
 
-def change_password(user_id: str, current: str, new: str) -> None:
-    if len(new or "") < 6:
-        raise DBError("Password must be at least 6 characters.")
+def change_password(user_id: str, current: str, new: str, keep_session_id: str | None = None) -> None:
+    """Change the password and sign out every other session of this account."""
+    validate_password(new)
     with connect() as conn:
         row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
         if row is None or not verify_password(current or "", row["password_hash"]):
-            raise DBError("Current password is incorrect.", 401)
+            raise DBError("Current password is incorrect.", 401, code="wrong_password")
         conn.execute("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
                      (hash_password(new), now(), user_id))
+    revoke_user_sessions(user_id, keep_session_id)
 
 
 def reset_password(email: str, new: str) -> dict:
-    """Admin tool (command line): set a new password without the old one."""
-    if len(new or "") < 6:
-        raise DBError("Password must be at least 6 characters.")
+    """Admin tool (command line): set a new password without the old one. Ends all of the account's sessions."""
+    validate_password(new)
     with connect() as conn:
         cur = conn.execute("UPDATE users SET password_hash = ?, updated_at = ? WHERE email = ?",
                            (hash_password(new), now(), email.strip().lower()))
         if cur.rowcount == 0:
             raise DBError(f"No account with email {email}.", 404)
-        return public_user(conn.execute("SELECT * FROM users WHERE email = ?", (email.strip().lower(),)).fetchone())
+        user = public_user(conn.execute("SELECT * FROM users WHERE email = ?", (email.strip().lower(),)).fetchone())
+    revoke_user_sessions(user["id"])
+    return user
+
+
+def admin_verify_email(email: str) -> dict:
+    """Admin tool (command line): mark an address as verified, e.g. before email delivery is configured."""
+    row = get_user_row_by_email(email)
+    if row is None:
+        raise DBError(f"No account with email {email}.", 404)
+    return mark_email_verified(row["id"])
 
 
 def list_users() -> list[dict]:
@@ -817,12 +998,17 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
     address = {k: resolved.get(k) for k in ("locality", "city", "district", "state", "postcode", "full_address")
                if resolved.get(k)}
 
+    image_hash = _text(data.get("image_hash"))
     with connect() as conn:
         existing = conn.execute("SELECT user_id FROM road_reports WHERE id = ?", (rid,)).fetchone()
         if existing is not None:
             if existing["user_id"] != (user or {}).get("id"):
                 raise DBError("A report with this id already exists.", 409)
             return rid
+        dup = _duplicate_in(conn, (user or {}).get("id"), image_hash)
+        if dup:
+            raise DBError("You have already saved a report for this photo.", 409,
+                          code="duplicate_report", existing_report_id=dup)
 
         area_id = None
         if has_coords:
@@ -841,7 +1027,7 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
             " road_name, road_name_source, osm_status, osm_way_id, address_json)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                rid, (user or {}).get("id"), area_id, image_path, _text(data.get("image_hash")),
+                rid, (user or {}).get("id"), area_id, image_path, image_hash,
                 lat if has_coords else None, lng if has_coords else None,
                 source, _num(data.get("location_accuracy_meters")) if has_coords else None, authenticity,
                 scored["quality_score"] if scored else None,
@@ -894,6 +1080,27 @@ def save_report(data: dict, user: dict | None, image_path: str | None, scored: d
     return rid
 
 
+def _duplicate_in(conn, user_id: str | None, image_hash: str | None) -> str | None:
+    """Id of this user's earlier report of the same photo (same SHA-256), if any. Anonymous reports are not checked."""
+    if not user_id or not image_hash:
+        return None
+    row = conn.execute("SELECT id FROM road_reports WHERE user_id = ? AND image_hash = ? LIMIT 1",
+                       (user_id, image_hash)).fetchone()
+    return row["id"] if row else None
+
+
+def find_duplicate_report(user_id: str | None, image_hash: str | None) -> str | None:
+    with connect() as conn:
+        return _duplicate_in(conn, user_id, image_hash)
+
+
+def report_owner(report_id: str) -> tuple[bool, str | None]:
+    """(exists, user_id) for a report id, without any visibility filter. For ownership checks only."""
+    with connect() as conn:
+        row = conn.execute("SELECT user_id FROM road_reports WHERE id = ?", (report_id,)).fetchone()
+    return (row is not None, row["user_id"] if row else None)
+
+
 def _visible_clause(viewer: dict | None, alias: str = "r") -> tuple[str, list]:
     if viewer and viewer.get("role") == "admin":
         return "1=1", []
@@ -902,8 +1109,11 @@ def _visible_clause(viewer: dict | None, alias: str = "r") -> tuple[str, list]:
     return f"{alias}.is_public = 1", []
 
 
-def _serialize_reports(conn, rows, voter: str | None = None) -> list[dict]:
-    """Rows shaped like the old Supabase query (report + profiles + road_areas + damage_detections)."""
+def _serialize_reports(conn, rows, voter: str | None = None, viewer: dict | None = None) -> list[dict]:
+    """Rows shaped like the old Supabase query (report + profiles + road_areas + damage_detections).
+
+    The reporter's email and the photo hash are personal data: only the report's owner and admins get them.
+    """
     if not rows:
         return []
     ids = [r["id"] for r in rows]
@@ -943,6 +1153,11 @@ def _serialize_reports(conn, rows, voter: str | None = None) -> list[dict]:
                               "name_source": r["area_name_source"], "osm_status": r["area_osm_status"]} \
             if r["road_area_id"] else None
         item["damage_detections"] = dets.get(r["id"], [])
+        owner = bool(viewer) and r["user_id"] is not None and r["user_id"] == viewer.get("id")
+        item["is_owner"] = owner
+        if not (owner or (viewer or {}).get("role") == "admin"):
+            item.pop("email", None)
+            item.pop("image_hash", None)
         out.append(item)
     return out
 
@@ -968,8 +1183,11 @@ def list_reports(viewer: dict | None, f: dict) -> tuple[list[dict], int]:
         clauses.append("r.road_area_id = ?"); params.append(f["road_area_id"])
     if f.get("has_location"):
         clauses.append("r.latitude IS NOT NULL AND r.longitude IS NOT NULL")
-    if f.get("mine") and viewer:
-        clauses.append("r.user_id = ?"); params.append(viewer["id"])
+    if f.get("mine"):
+        if viewer and viewer.get("id"):
+            clauses.append("r.user_id = ?"); params.append(viewer["id"])
+        else:
+            clauses.append("0 = 1")          # "my reports" without a signed-in user: none (not everyone's)
     if f.get("search"):
         term = f"%{f['search'].strip()}%"
         clauses.append("(a.road_name LIKE ? OR a.city LIKE ? OR r.location LIKE ? OR r.description LIKE ?)")
@@ -1003,14 +1221,14 @@ def list_reports(viewer: dict | None, f: dict) -> tuple[list[dict], int]:
             f"{_REPORT_SELECT}{where_sql} ORDER BY {order_expr} {direction}, r.rowid {direction} LIMIT ? OFFSET ?",
             params + [limit, (page - 1) * limit],
         ).fetchall()
-        return _serialize_reports(conn, rows, f.get("voter")), total
+        return _serialize_reports(conn, rows, f.get("voter"), viewer), total
 
 
 def get_report(report_id: str, viewer: dict | None, voter: str | None = None) -> dict:
     where, args = _visible_clause(viewer)
     with connect() as conn:
         rows = conn.execute(f"{_REPORT_SELECT} WHERE r.id = ? AND {where}", [report_id] + args).fetchall()
-        items = _serialize_reports(conn, rows, voter)
+        items = _serialize_reports(conn, rows, voter, viewer)
     if not items:
         raise DBError("Report not found.", 404)
     return items[0]
@@ -1161,6 +1379,11 @@ if __name__ == "__main__":
         if len(sys.argv) == 3 and sys.argv[1] in ("make-admin", "make-user"):
             u = set_role(sys.argv[2], "admin" if sys.argv[1] == "make-admin" else "user")
             print(f"{u['email']} is now {u['role']}.")
+        elif len(sys.argv) == 3 and sys.argv[1] == "verify-email":
+            u = admin_verify_email(sys.argv[2])
+            print(f"{u['email']} is now verified.")
+        elif len(sys.argv) == 2 and sys.argv[1] == "migrate":
+            print("Database is up to date (tables, columns and indexes checked; nothing was deleted).")
         elif len(sys.argv) == 4 and sys.argv[1] == "reset-password":
             u = reset_password(sys.argv[2], sys.argv[3])
             print(f"Password changed for {u['email']}.")

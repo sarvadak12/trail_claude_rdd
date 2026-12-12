@@ -50,7 +50,13 @@ function ResultView({ session }) {
       setSave({ status: "saved", error: null, report });
       toast({ title: "Report saved", description: `${shortReportId(reportId)} is now in Road History.` });
     } catch (saveError) {
-      setSave({ status: "failed", error: saveError?.message || "The report could not be saved.", report: null });
+      setSave({
+        status: "failed",
+        error: saveError?.message || "The report could not be saved.",
+        report: null,
+        // The same photo was already saved by this user: link to that report instead of saving a duplicate.
+        existingReportId: saveError?.code === "duplicate_report" ? saveError?.data?.existing_report_id || null : null,
+      });
     } finally {
       savingRef.current = false;
     }

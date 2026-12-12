@@ -20,8 +20,8 @@ export default function ForgotPassword() {
     >
       <div className="space-y-3 text-sm text-foreground">
         <p>
-          RoadWatch stores accounts in its own database and does not send emails, so there is no
-          reset link. The admin can set a new password for you from the backend folder:
+          RoadWatch stores accounts in its own database and does not send password-reset emails yet, so
+          there is no reset link. The admin can set a new password for you from the backend folder:
         </p>
         <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 text-xs">
           python db.py reset-password you@example.com NewPassword123

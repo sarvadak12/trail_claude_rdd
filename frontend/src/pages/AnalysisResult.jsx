@@ -23,12 +23,7 @@ export default function AnalysisResult() {
 }
 
 function ResultView({ session }) {
-<<<<<<< HEAD
-  const { file, result, reportId, analyzedAt, placeName, confirmedLoc } = session;
-=======
   const { file, result, reportId, analyzedAt, placeName, confirmedLoc, locationDetails } = session;
-  const navigate = useNavigate();
->>>>>>> 27de7ce (Update analysis result with road location details)
   const { isAuthenticated, isLoadingAuth } = useAuth();
   const { toast } = useToast();
 

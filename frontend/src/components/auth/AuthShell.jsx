@@ -5,16 +5,30 @@
  *
  * Login.jsx  → <AuthShell initialMode="login"    />
  * Register.jsx → <AuthShell initialMode="register" />
+ *
+ * Steps inside one mode:
+ *   login    : email + password  → "enter the code we emailed" (CodeStep) → signed in
+ *   register : details           → "verify your email" (CodeStep, or the link in the email) → log in
+ * A session is only created by the backend after the emailed sign-in code is verified.
  */
 
-import { useState, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useAuth } from "@/lib/AuthContext";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Check, Eye, EyeOff, Loader2, Lock, LogIn, Mail, Route, User, UserPlus } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Loader2, Lock, LogIn, Mail, MailCheck, Route, ShieldCheck, User, UserPlus } from "lucide-react";
 import AuthVideoPanel from "@/components/auth/AuthVideoPanel";
 import AuthField from "@/components/auth/AuthField";
+import CodeStep from "@/components/auth/CodeStep";
+
+// Same rule as the backend (backend/db.py validate_password); the server checks again.
+function passwordProblem(password) {
+  if (password.length < 8) return "Password must be at least 8 characters.";
+  if (password.length > 128) return "Password must be at most 128 characters.";
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return "Password must contain at least one letter and one number.";
+  return null;
+}
 
 /* ─────────────────────────────────────────────────────── helpers ─── */
 const formVariants = {
@@ -73,6 +87,17 @@ function ErrorBanner({ message }) {
   );
 }
 
+/* ── info banner (e.g. "email verified") ── */
+function NoticeBanner({ message }) {
+  if (!message) return null;
+  return (
+    <div role="status" className="mb-4 flex items-start gap-2.5 rounded-[14px] border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">
+      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
 /* ── tab switcher button ── */
 function ModeTab({ label, active, onClick }) {
   return (
@@ -96,23 +121,27 @@ function ModeTab({ label, active, onClick }) {
 }
 
 /* ─────────────────────────────────────────────────── forms ─── */
-function LoginForm({ onSuccess, onError, loading, setLoading }) {
+function LoginForm({ initialEmail = "", onCodeSent, onUnverified, onError, loading, setLoading }) {
   const { signIn } = useAuth();
-  const [email,    setEmail]    = useState("");
+  const [email,    setEmail]    = useState(initialEmail);
   const [password, setPassword] = useState("");
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     onError("");
     setLoading(true);
-    try {
-      const { error } = await signIn(email, password);
-      if (error) throw error;
-      onSuccess("Signed in. Taking you in…");
-    } catch (err) {
-      onError(err.message || "Invalid email or password.");
-      setLoading(false);
+    const { data, error } = await signIn(email, password);
+    setLoading(false);
+    if (error) {
+      if (error.code === "email_not_verified") {
+        onUnverified(error.data?.email || email.trim().toLowerCase(), error);
+        return;
+      }
+      onError(error.message || "Invalid email or password.");
+      return;
     }
+    setPassword("");
+    onCodeSent(data);
   };
 
   return (
@@ -140,14 +169,14 @@ function LoginForm({ onSuccess, onError, loading, setLoading }) {
       <motion.div variants={fieldItem}>
         <Button type="submit" disabled={loading}
           className="h-12 w-full font-semibold transition-all duration-200 hover:scale-[1.01] active:scale-[0.99]">
-          {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Logging in…</> : <><LogIn className="mr-2 h-4 w-4" />Log In</>}
+          {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Sending your code…</> : <><LogIn className="mr-2 h-4 w-4" />Log In</>}
         </Button>
       </motion.div>
     </motion.form>
   );
 }
 
-function RegisterForm({ onSuccess, onError, loading, setLoading }) {
+function RegisterForm({ onRegistered, onError, loading, setLoading }) {
   const { signUp } = useAuth();
   const [fullName,        setFullName]        = useState("");
   const [email,           setEmail]           = useState("");
@@ -157,18 +186,19 @@ function RegisterForm({ onSuccess, onError, loading, setLoading }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     onError("");
-    if (password !== confirmPassword) { onError("Passwords do not match."); return; }
-    if (password.length < 6)          { onError("Password must be at least 6 characters."); return; }
+    if (!fullName.trim())              { onError("Enter your full name."); return; }
+    const problem = passwordProblem(password);
+    if (problem)                       { onError(problem); return; }
+    if (password !== confirmPassword)  { onError("Passwords do not match."); return; }
 
     setLoading(true);
-    try {
-      const { error } = await signUp(email, password, fullName.trim() || undefined);
-      if (error) throw error;
-      onSuccess("Account created. Taking you in…");
-    } catch (err) {
-      onError(err.message || "Registration failed. Please try again.");
-      setLoading(false);
+    const { data, error } = await signUp(email, password, fullName.trim());
+    setLoading(false);
+    if (error) {
+      onError(error.message || "Registration failed. Please try again.");
+      return;
     }
+    onRegistered(data);
   };
 
   return (
@@ -181,8 +211,8 @@ function RegisterForm({ onSuccess, onError, loading, setLoading }) {
     >
       <motion.div variants={fieldItem}>
         <AuthField id="reg-name" label="Full Name" type="text" icon={User}
-          autoComplete="name" autoFocus placeholder="Your name"
-          value={fullName} onChange={(e) => setFullName(e.target.value)} />
+          autoComplete="name" autoFocus placeholder="Your name" maxLength={100}
+          value={fullName} onChange={(e) => setFullName(e.target.value)} required />
       </motion.div>
 
       <motion.div variants={fieldItem}>
@@ -193,7 +223,7 @@ function RegisterForm({ onSuccess, onError, loading, setLoading }) {
 
       <motion.div variants={fieldItem}>
         <AuthField id="reg-password" label="Password" type="password" icon={Lock}
-          autoComplete="new-password" placeholder="Min. 6 characters"
+          autoComplete="new-password" placeholder="8+ characters, a letter and a number"
           value={password} onChange={(e) => setPassword(e.target.value)} required />
       </motion.div>
 
@@ -216,26 +246,67 @@ function RegisterForm({ onSuccess, onError, loading, setLoading }) {
 /* ─────────────────────────────────────────────────── shell ─── */
 export default function AuthShell({ initialMode = "login" }) {
   const navigate  = useNavigate();
+  const location  = useLocation();
   const reduce    = useReducedMotion();
+  const { verifyLoginCode, resendLoginCode, verifyEmail, resendVerification } = useAuth();
 
   const [mode,     setMode]    = useState(initialMode);  // "login" | "register"
   const [dir,      setDir]     = useState("right");      // animation direction
   const [error,    setError]   = useState("");
+  const [notice,   setNotice]  = useState(location.state?.notice || "");
   const [loading,  setLoading] = useState(false);
   const [success,  setSuccess] = useState(null);         // null | string label
+  const [loginEmail, setLoginEmail] = useState(location.state?.email || "");
+  // null = the email/password form; otherwise { kind: "otp" | "verify", ... } for the code screen
+  const [step,     setStep]    = useState(null);
+
+  // Where to go after signing in: the protected page that sent the person here, else their dashboard.
+  const target = typeof location.state?.from === "string" && location.state.from.startsWith("/") &&
+    !location.state.from.startsWith("//") ? location.state.from : "/profile";
 
   const switchMode = (next) => {
     if (next === mode || loading) return;
     setError("");
+    setNotice("");
+    setStep(null);
     setDir(next === "register" ? "right" : "left");
     setMode(next);
     // also update the URL so back/forward work
-    navigate(next === "login" ? "/login" : "/register", { replace: true });
+    navigate(next === "login" ? "/login" : "/register", { replace: true, state: location.state });
   };
 
-  const handleSuccess = (label) => {
-    setSuccess(label);
-    setTimeout(() => navigate("/"), 1200);
+  const handleSignedIn = () => {
+    setSuccess("Signed in. Taking you in…");
+    setTimeout(() => navigate(target, { replace: true }), 900);
+  };
+
+  const backToLogin = (message = "", email = "") => {
+    setStep(null);
+    setError("");
+    setNotice(message);
+    if (email) setLoginEmail(email);
+    if (mode !== "login") {
+      setDir("left");
+      setMode("login");
+      // /login is a different route, so this screen is mounted again: hand the notice and email over.
+      navigate("/login", {
+        replace: true,
+        state: { ...(location.state || {}), notice: message || undefined, email: email || undefined },
+      });
+    }
+  };
+
+  const openVerify = (email, { emailSent = true, resendIn = 45, message = "" } = {}) => {
+    setError("");
+    setNotice("");
+    setStep({
+      kind: "verify",
+      email,
+      resendIn: emailSent ? resendIn : 0,
+      notice: message || (emailSent
+        ? "We sent a 6-digit code and a verification link to your email."
+        : "We couldn't send the verification email just now. Use “Resend code” to try again."),
+    });
   };
 
   const isLogin    = mode === "login";
@@ -265,6 +336,53 @@ export default function AuthShell({ initialMode = "login" }) {
             <div className="relative rounded-[28px] border border-border bg-card p-6 shadow-[0_34px_80px_-52px_hsl(var(--foreground)/0.5)] sm:p-8">
               <SuccessOverlay show={!!success} label={success ?? ""} />
 
+              {step ? (
+                step.kind === "otp" ? (
+                  <CodeStep
+                    key={step.challengeId}
+                    icon={ShieldCheck}
+                    title="Enter your sign-in code"
+                    description="We emailed a 6-digit code to"
+                    email={step.email}
+                    submitLabel="Verify and sign in"
+                    expiresIn={step.expiresIn}
+                    resendIn={step.resendIn}
+                    notice="For your security, every sign-in needs a new code from your email."
+                    onVerify={async (code) => {
+                      const { error: err } = await verifyLoginCode(step.challengeId, code);
+                      if (!err) handleSignedIn();
+                      return { error: err };
+                    }}
+                    onResend={() => resendLoginCode(step.challengeId)}
+                    onRestart={() => backToLogin()}
+                  />
+                ) : (
+                  <CodeStep
+                    key={`verify-${step.email}`}
+                    icon={MailCheck}
+                    title="Verify your email"
+                    description="Enter the code we sent to"
+                    email={step.email}
+                    submitLabel="Verify email"
+                    resendIn={step.resendIn}
+                    notice={step.notice}
+                    resendRevives
+                    restartLabel="Back to log in"
+                    onVerify={async (code) => {
+                      const { error: err } = await verifyEmail({ email: step.email, code });
+                      if (!err || err.code === "already_verified") {
+                        backToLogin("Your email is verified. Log in to continue — we'll email you a sign-in code.",
+                                    step.email);
+                        return { error: null };
+                      }
+                      return { error: err };
+                    }}
+                    onResend={() => resendVerification(step.email)}
+                    onRestart={() => backToLogin("", step.email)}
+                  />
+                )
+              ) : (
+              <>
               {/* ── mode tab switcher ── */}
               <div className="mb-7 flex gap-1 rounded-[14px] border border-border bg-muted/60 p-1">
                 <ModeTab label="Log In"      active={isLogin}   onClick={() => switchMode("login")}    />
@@ -303,8 +421,9 @@ export default function AuthShell({ initialMode = "login" }) {
                 </motion.header>
               </AnimatePresence>
 
-              {/* error */}
+              {/* error / notice */}
               <ErrorBanner message={error} />
+              <NoticeBanner message={error ? "" : notice} />
 
               {/* ── form body — animates when mode changes ── */}
               <AnimatePresence mode="wait" custom={dir}>
@@ -317,8 +436,28 @@ export default function AuthShell({ initialMode = "login" }) {
                   exit="exit"
                 >
                   {isLogin
-                    ? <LoginForm    onSuccess={handleSuccess} onError={setError} loading={loading} setLoading={setLoading} />
-                    : <RegisterForm onSuccess={handleSuccess} onError={setError} loading={loading} setLoading={setLoading} />
+                    ? <LoginForm
+                        initialEmail={loginEmail}
+                        onCodeSent={(d) => {
+                          setNotice("");
+                          setStep({ kind: "otp", challengeId: d.challengeId, email: d.email,
+                                    expiresIn: d.expiresIn, resendIn: d.resendIn });
+                        }}
+                        onUnverified={(email, err) => openVerify(email, {
+                          emailSent: err.data?.email_sent !== false,
+                          resendIn: err.data?.resend_in ?? 45,
+                          message: err.message,
+                        })}
+                        onError={(m) => { setError(m); if (m) setNotice(""); }}
+                        loading={loading}
+                        setLoading={setLoading}
+                      />
+                    : <RegisterForm
+                        onRegistered={(d) => openVerify(d.email, { emailSent: d.emailSent, resendIn: d.resendIn })}
+                        onError={(m) => { setError(m); if (m) setNotice(""); }}
+                        loading={loading}
+                        setLoading={setLoading}
+                      />
                   }
                 </motion.div>
               </AnimatePresence>
@@ -339,6 +478,8 @@ export default function AuthShell({ initialMode = "login" }) {
                   </>
                 )}
               </p>
+              </>
+              )}
             </div>
           </motion.div>
         </div>

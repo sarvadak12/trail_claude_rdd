@@ -118,8 +118,14 @@ export default function SaveReportPanel({
         <p role="alert" className="mt-4 flex items-start gap-2 rounded-[14px] bg-destructive/10 px-4 py-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            <strong>Save failed.</strong> {save.error || "The report could not be saved."} Nothing was added to Road
-            History — you can retry safely.
+            <strong>Save failed.</strong> {save.error || "The report could not be saved."}{" "}
+            {save.existingReportId ? (
+              <Link to={`/reports/${encodeURIComponent(save.existingReportId)}`} className="font-semibold underline">
+                Open the saved report
+              </Link>
+            ) : (
+              <>Nothing was added to Road History — you can retry safely.</>
+            )}
           </span>
         </p>
       ) : null}

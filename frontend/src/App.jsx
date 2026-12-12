@@ -25,6 +25,7 @@ import Login from '@/pages/Login';
 import Register from '@/pages/Register';
 import ForgotPassword from '@/pages/ForgotPassword';
 import ResetPassword from '@/pages/ResetPassword';
+import VerifyEmail from '@/pages/VerifyEmail';
 import PrivacyPolicy from '@/pages/PrivacyPolicy';
 import AccessibilityStatement from '@/pages/AccessibilityStatement';
 import ServerSettings from '@/pages/ServerSettings';
@@ -83,10 +84,11 @@ const AuthenticatedApp = () => {
       <Route path="/signup" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/privacy-policy" element={<PrivacyPolicy />} />
       <Route path="/accessibility-statement" element={<AccessibilityStatement />} />
       <Route path="/server" element={<ServerSettings />} />
-      <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to="/login" replace />} />}>
+      <Route element={<ProtectedRoute />}>
         <Route path="/profile" element={<Profile />} />
         <Route path="/admin" element={<Admin />} />
       </Route>

@@ -17,12 +17,16 @@ Optional environment variables:
     ROADWATCH_IMGSZ  inference size in pixels (default 640; try 960 or 1280 for close-ups)
     ROADWATCH_AUGMENT  1 = test-time augmentation (flips/scales, slower, often finds more)
 
+Accounts, email verification and sign-in codes: see .env.example (copy it to backend/.env).
+
 Frontend env: VITE_API_BASE_URL=http://localhost:8000
 """
 
+import envfile
+ENV_LOADED = envfile.load()   # backend/.env -> environment (real env vars win). Must run before db/api import.
+
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from ultralytics import YOLO
 from PIL import Image, ImageOps
 import io, logging, os
@@ -31,10 +35,18 @@ from scoring import assess, canonical, detection_severity, SCORING_VERSION
 from segmentation import attach, box_from_polygon, polygon_area, simplify
 from rfdetr_seg import CLASS_NAMES as RFDETR_CLASSES
 CLASS_IDS = {n: i for i, n in enumerate(RFDETR_CLASSES)}
-from api import api_app, UPLOAD_DIR   # accounts, reports, road history (SQLite)
+from api import api_app, serve_upload   # accounts, reports, road history (SQLite)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 log = logging.getLogger("roadwatch")
+
+# Where sign-in codes and verification emails go (no secrets are printed). Shown once at start-up so a
+# missing backend/.env, a missing SMTP host or the development "file" outbox is obvious in the terminal.
+import mailer
+AUTH_FLOW = "email-otp-v1"     # also in GET / : lets you confirm this backend version is the one running
+log.info("RoadWatch accounts: email verification + emailed sign-in codes (%s).", AUTH_FLOW)
+for _level, _line in mailer.startup_report(ENV_LOADED):
+    (log.warning if _level == "warning" else log.info)(_line)
 
 MODEL_PATH = os.getenv("ROADWATCH_MODEL", "best.pt")
 # Optional YOLO segmentation model: adds each defect's outline and measures its real area.
@@ -109,7 +121,8 @@ app.add_middleware(
 
 # Database API (/api/...) and stored photos (/uploads/...)
 app.mount("/api", api_app)
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+# Photos are served only through signed, expiring links handed out by the API (see api.serve_upload).
+app.mount("/uploads", serve_upload, name="uploads")
 
 log.info("Loading YOLO model from %s …", MODEL_PATH)
 try:
@@ -277,6 +290,7 @@ def _post_process(detections, pil, W, H):
 def health():
     return {
         "status": "ok",
+        "auth_flow": AUTH_FLOW,
         "model": MODEL_PATH,
         "classes": list(model.names.values()),
         "conf_threshold": CONF_THRESHOLD,
